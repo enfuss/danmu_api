@@ -18,11 +18,11 @@ function resolveUiTheme(theme) {
   return UI_THEMES.has(normalizedTheme) ? normalizedTheme : 'lavender';
 }
 
-export function handleUI() {
+export function handleUI({ isAdmin = false, token = '' } = {}) {
   const localDanmuCanUpload = globals.localDanmuNotRequireAdmin
-    || (!!globals.adminToken && globals.currentToken === globals.adminToken);
+    || isAdmin;
   const html = HTML_TEMPLATE
-    .replace("globals.currentToken", () => globals.currentToken)
+    .replace("'globals.currentToken'", () => JSON.stringify(token).replace(/</g, '\\u003c'))
     .replace("globals.uiTheme", resolveUiTheme(globals.uiTheme))
     .replace("globals.localDanmuCanUpload", String(localDanmuCanUpload))
     .replace("globals.localDanmuRedisValid", String(globals.redisValid === true))
@@ -31,12 +31,13 @@ export function handleUI() {
   return new Response(html, {
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Access-Control-Allow-Origin': '*'
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store'
     }
   });
 }
 
-export function handleConfig(hasPermission = false) {
+export function handleConfig({ isAdmin = false, isUser = false } = {}) {
   // 获取环境变量配置
   const envVarConfig = globals.envVarConfig;
   
@@ -80,9 +81,9 @@ export function handleConfig(hasPermission = false) {
   
   // 准备原始环境变量，无权限时也需要脱敏
   let originalEnvVars = { ...globals.originalEnvVars };
-  if (!hasPermission || globals.currentToken !== globals.adminToken) {
+  if (!isAdmin) {
     Object.keys(originalEnvVars).forEach(key => {
-      if (globals.currentToken !== globals.token || key !== "TOKEN") {
+      if (!isUser || key !== "TOKEN") {
         if (key in previewEnvVars && /^\*+$/.test(previewEnvVars[key])) {
           originalEnvVars[key] = previewEnvVars[key];
         }
@@ -145,7 +146,7 @@ export async function handleDeploy() {
  * 处理获取日志的请求
  * @returns {Response} 包含日志文本的响应
  */
-export function handleLogs() {
+export function handleLogs({ isAdmin = false } = {}) {
   const logText = globals.logBuffer
     .map(
       (log) =>
@@ -155,7 +156,7 @@ export function handleLogs() {
     
   // 检查当前 token 是否为 admin_token
   let processedLogText = logText;
-  if (globals.currentToken !== globals.adminToken) {
+  if (!isAdmin) {
     // 隐藏 client ip 地址，将 "client ip: 127.0.0.1" 中的 IP 地址部分替换为相同长度的 *，但保留 .
     processedLogText = logText.replace(/(client\s+ip:\s*)([^\n\r]*)/gi, (match, prefix, ipPart) => {
       // 将 IP 地址中的每个字符（除了 . 和空格）替换为 *
@@ -307,11 +308,6 @@ export async function handleClearCache(req) {
   }
 }
 
-// 判断当前请求是否携带 ADMIN_TOKEN；未配置 ADMIN_TOKEN 时不得把无 token 请求当作 admin
-function hasAdminToken() {
-  return !!globals.adminToken && globals.currentToken === globals.adminToken;
-}
-
 // 隐藏客户端 IP 中除 . 外的字符，保留 IP 结构
 function maskClientIp(clientIp) {
   return typeof clientIp === 'string' ? clientIp.replace(/[^.]/g, '*') : clientIp;
@@ -410,13 +406,13 @@ function maskTraceForNonAdmin(trace) {
  * 处理获取请求记录的请求
  * @returns {Response} 包含请求记录的响应
  */
-export function handleReqRecords() {
+export function handleReqRecords({ isAdmin = false } = {}) {
   // 返回请求记录，按时间倒序排列（最新的在前）
   let records = [...globals.reqRecords].reverse();
   const todayReqNum = globals.todayReqNum || 0;
   
   // 非 admin token 时，对请求记录脱敏：IP / 接口查询值 / 请求体值
-  if (!hasAdminToken()) {
+  if (!isAdmin) {
     records = records.map(record => {
       const masked = maskRequesterFields(record);
       if (masked.params != null) masked.params = maskParamValues(masked.params);
@@ -451,7 +447,7 @@ function describeTraceConfig(recorded, accessor) {
   };
 }
 
-export function handleInterfaceDetail(id) {
+export function handleInterfaceDetail(id, { isAdmin = false } = {}) {
   const trace = getInterfaceDetail(id);
   if (!trace) {
     return jsonResponse({ success: false, errorCode: 404, errorMessage: '未找到该请求的接口详情' }, 404);
@@ -481,7 +477,7 @@ export function handleInterfaceDetail(id) {
       };
     }),
   ];
-  const detail = hasAdminToken() ? trace : maskTraceForNonAdmin(trace);
+  const detail = isAdmin ? trace : maskTraceForNonAdmin(trace);
   // startedAt 与 finished 为入口计时与结束标记，不进入详情；其余追踪字段与配置覆盖一并透传
   const { startedAt, finished, ...publicTrace } = detail;
   return jsonResponse({

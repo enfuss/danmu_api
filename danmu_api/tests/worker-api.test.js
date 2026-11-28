@@ -41,6 +41,21 @@ test('GET / should return welcome message', async () => {
 
     assert.equal(res.status, 200);
   });
+
+test('concurrent requests render only their own credentials and permissions', async () => {
+  const env = { TOKEN: 'test-player-token', ADMIN_TOKEN: 'test-admin-token', LOG_LEVEL: 'error' };
+  const urls = ['/', '/test-admin-token', '/test-player-token', '/test-player-token/api/config'];
+  const responses = await Promise.all(urls.map(path =>
+    handleRequest(new Request('http://localhost' + path), env, 'vercel', '127.0.0.1')
+  ));
+  for (const response of responses) assert.equal(response.status, 200);
+  const [publicPage, adminPage, userPage, config] = await Promise.all(responses.map(response => response.text()));
+  assert.match(adminPage, /test-admin-token/);
+  assert.doesNotMatch(publicPage, /test-admin-token|test-player-token/);
+  assert.match(userPage, /test-player-token/);
+  assert.doesNotMatch(userPage, /test-admin-token/);
+  assert.doesNotMatch(config, /test-admin-token/);
+});
 for (const [encoding, encode] of localDanmuEncodings) {
   test(`multipart upload preserves and parses ${encoding} across byte boundaries`, async () => {
     const fileBytes = encode(localDanmuJson);

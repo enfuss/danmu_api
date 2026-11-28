@@ -52,7 +52,6 @@ export const Globals = {
   favoriteCache: new Map(), // 收藏剧集永久缓存，存储格式：{ keyword: { results, details, timestamp } }，无 TTL、无数量上限
   remoteTitleMappingTable: new Map(), // 远端剧名映射，查询时由本机映射优先兜底
   deployPlatform: '', // 部署平台配置
-  currentToken: '', // 标识当前可用token
 
   /**
    * 初始化全局变量，加载环境变量依赖

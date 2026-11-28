@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { handleInterfaceDetail } from '../../apis/system-api.js';
-import { Globals, globals } from '../../configs/globals.js';
+import { Globals } from '../../configs/globals.js';
 import {
   createTrace, finishTrace, TRACE_CONFIG_ACCESSORS, TRACE_RUNTIME_ACCESSORS,
   recordConfigEffect, recordTitleDecision, runWithTrace, markStepActive, traceStep, useAsyncLocalStorage,
@@ -31,33 +31,33 @@ function seedTrace() {
 
 function useToken(currentToken, adminToken) {
   Globals.init({ ADMIN_TOKEN: adminToken });
-  globals.currentToken = currentToken;
   useAsyncLocalStorage(AsyncLocalStorage);
+  return { isAdmin: Boolean(adminToken) && currentToken === adminToken };
 }
 
 test('handleInterfaceDetail 透传追踪字段且不暴露内部计时字段', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = createTrace('GET', '/api/v2/search/anime');
   runWithTrace(trace, () => {
     traceStep('搜索·缓存查询', Date.now(), { status: 'miss' });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.equal(body.trace.startedAt, undefined, '内部计时字段不进入详情');
   assert.equal(body.trace.finished, undefined, '结束标记不进入详情');
   assert.equal(body.trace.id, trace.id);
   assert.equal(body.trace.method, 'GET');
   // 追踪字段由剔除式 DTO 自动透传，无需逐字段登记
   trace.extraField = '透传值';
-  const again = await (await handleInterfaceDetail(trace.id)).json();
+  const again = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.equal(again.trace.extraField, '透传值');
 });
 
 test('handleInterfaceDetail 命中时返回全部配置项、分类描述与追踪字段', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = seedTrace();
 
-  const response = await handleInterfaceDetail(trace.id);
+  const response = await handleInterfaceDetail(trace.id, auth);
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.ok(body.trace, '命中时应返回 trace');
@@ -94,9 +94,9 @@ test('handleInterfaceDetail 命中时返回全部配置项、分类描述与追�
 });
 
 test('handleInterfaceDetail 敏感配置只显示已设置，不泄露取值', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = seedTrace();
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const serialized = JSON.stringify(body.trace.configs);
   assert.equal(serialized.includes('admin-tok'), false);
   for (const name of ['TOKEN', 'ADMIN_TOKEN', 'AI_API_KEY', 'UPSTASH_REDIS_REST_URL']) {
@@ -114,10 +114,10 @@ test('handleInterfaceDetail 远程映射地址对管理员也只显示存在性'
     TITLE_MAPPING_TABLE_URL: 'https://private.example/title.txt?token=title-secret',
     AUTO_MATCH_MAPPING_TABLE_URL: 'https://private.example/season.txt?sign=season-secret',
   });
-  globals.currentToken = 'admin-tok';
+  const auth = { isAdmin: true };
   useAsyncLocalStorage(AsyncLocalStorage);
   const trace = seedTrace();
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
 
   for (const name of ['TITLE_MAPPING_TABLE_URL', 'AUTO_MATCH_MAPPING_TABLE_URL']) {
     assert.equal(body.trace.configs.find(config => config.name === name)?.value, '已设置');
@@ -127,7 +127,7 @@ test('handleInterfaceDetail 远程映射地址对管理员也只显示存在性'
 });
 
 test('handleInterfaceDetail 结果归零诊断定位到具体步骤并保留配置生效记录', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     markStepActive('搜索·逐源检索');
@@ -142,7 +142,7 @@ test('handleInterfaceDetail 结果归零诊断定位到具体步骤并保留配�
     traceStep('搜索·持久化与响应', Date.now(), { status: 'empty', outputs: { count: 0 } });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.equal(body.trace.diagnosis.zeroStep, '搜索·逐源检索');
   assert.ok(body.trace.diagnosis.conclusion.includes('搜索·逐源检索'));
   assert.deepEqual(body.trace.diagnosis.chain, [
@@ -161,7 +161,7 @@ test('handleInterfaceDetail 结果归零诊断定位到具体步骤并保留配�
 });
 
 test('handleInterfaceDetail 缓存未命中的瞬时 0 不判为归零', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     traceStep('搜索·缓存查询', Date.now(), { status: 'miss', outputs: { count: 0 } });
@@ -169,7 +169,7 @@ test('handleInterfaceDetail 缓存未命中的瞬时 0 不判为归零', async (
     traceStep('搜索·源合并与过滤', Date.now(), { status: 'empty', outputs: { count: 0 } });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   // 缓存未命中的 0 不进入数量链：归零点定位在真正的产出步骤，链中只剩缓存命中后的产出
   assert.equal(body.trace.diagnosis.zeroStep, '搜索·源合并与过滤');
   assert.ok(body.trace.diagnosis.conclusion.includes('由 6 条候选归零'));
@@ -177,7 +177,7 @@ test('handleInterfaceDetail 缓存未命中的瞬时 0 不判为归零', async (
 });
 
 test('handleInterfaceDetail 全源失败时归零点定位逐源检索', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     traceStep('搜索·缓存查询', Date.now(), { status: 'miss', outputs: { hit: false, count: 0 } });
@@ -185,22 +185,22 @@ test('handleInterfaceDetail 全源失败时归零点定位逐源检索', async (
     traceStep('搜索·持久化与响应', Date.now(), { status: 'empty', outputs: { count: 0 } });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.equal(body.trace.diagnosis.zeroStep, '搜索·逐源检索');
   assert.match(body.trace.diagnosis.conclusion, /自「搜索·逐源检索」步骤起未获得结果/);
 });
 
 test('handleInterfaceDetail 无候选数时给出可解释的结论', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const trace = seedTrace();
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.equal(body.trace.diagnosis.zeroStep, null);
   assert.deepEqual(body.trace.diagnosis.chain, []);
   assert.ok(body.trace.diagnosis.conclusion.includes('未记录结果数量'));
 });
 
 test('handleInterfaceDetail 非 admin 隐藏表格文本但保留列名与数值', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('POST', '/api/v2/match');
   runWithTrace(trace, () => {
     traceStep('匹配·搜索与候选评分', Date.now(), {
@@ -213,7 +213,7 @@ test('handleInterfaceDetail 非 admin 隐藏表格文本但保留列名与数值
     });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const table = body.trace.steps[0].table;
   assert.deepEqual(table.columns, ['偏好组', '候选', '分数'], '列名保留');
   assert.equal(table.rows[0].候选, '***', '单元格文本脱敏');
@@ -221,7 +221,7 @@ test('handleInterfaceDetail 非 admin 隐藏表格文本但保留列名与数值
 });
 
 test('handleInterfaceDetail 结果诊断按接口选择数量表述', async () => {
-  useToken('admin-tok', 'admin-tok');
+  const auth = useToken('admin-tok', 'admin-tok');
   const cases = [
     { path: '/api/v2/comment/123', step: '弹幕·响应组装', expected: '本次请求最终返回 8398 条弹幕。', unit: '条弹幕' },
     { path: '/api/v2/bangumi/B1', step: '详情·响应组装', expected: '本次请求最终返回 12 集。', unit: '集' },
@@ -233,16 +233,16 @@ test('handleInterfaceDetail 结果诊断按接口选择数量表述', async () =
       traceStep(item.step, Date.now(), { status: 'ok', outputs: { count: item.unit === '集' ? 12 : item.unit === '条弹幕' ? 8398 : 5 } });
       finishTrace(trace);
     });
-    const body = await (await handleInterfaceDetail(trace.id)).json();
+    const body = await (await handleInterfaceDetail(trace.id, auth)).json();
     assert.equal(body.trace.diagnosis.conclusion, item.expected, `${item.path} 的数量表述不符`);
   }
 });
 
 test('handleInterfaceDetail 非 admin token 隐藏客户端 IP、接口查询值与步骤数据', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = seedTrace();
 
-  const response = await handleInterfaceDetail(trace.id);
+  const response = await handleInterfaceDetail(trace.id, auth);
   assert.equal(response.status, 200);
   const body = await response.json();
   assert.equal(body.trace.clientIp, '*.*.*.*');
@@ -260,10 +260,10 @@ test('handleInterfaceDetail 非 admin token 隐藏客户端 IP、接口查询值
 
 test('handleInterfaceDetail 未配置 ADMIN_TOKEN 时无 token 请求仍脱敏', async () => {
   // 空 adminToken 与空 currentToken 相等，鉴权必须要求 adminToken 非空，否则无 token 请求被当作 admin
-  useToken('', '');
+  const auth = useToken('', '');
   const trace = seedTrace();
 
-  const response = await handleInterfaceDetail(trace.id);
+  const response = await handleInterfaceDetail(trace.id, auth);
   const body = await response.json();
   assert.equal(body.trace.clientIp, '*.*.*.*', '无 token 请求不得看到明文 IP');
   assert.equal(body.trace.query, '?keyword=***', '无 token 请求不得看到明文查询值');
@@ -272,7 +272,7 @@ test('handleInterfaceDetail 未配置 ADMIN_TOKEN 时无 token 请求仍脱敏',
 
 test('handleInterfaceDetail 非 admin 的步骤说明不夹带具体剧名', async () => {
   // 说明文本不参与输入脱敏，因此具体文本应放在 inputs，由脱敏规则统一打码
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('GET', '/api/v2/comment/10212');
   runWithTrace(trace, () => {
     traceStep('弹幕·偏移处理', Date.now(), {
@@ -284,14 +284,14 @@ test('handleInterfaceDetail 非 admin 的步骤说明不夹带具体剧名', asy
   });
   finishTrace(trace);
 
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const step = body.trace.steps[0];
   assert.doesNotMatch(step.reason, /某部具体剧名/, '说明文本不应包含具体剧名');
   assert.equal(step.inputs.matchedTitle, '***', '输入中的剧名应脱敏');
 });
 
 test('handleInterfaceDetail 非 admin 保留数量与布尔，脱敏 ID 与文本', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     traceStep('搜索·逐源检索', Date.now(), {
@@ -301,7 +301,7 @@ test('handleInterfaceDetail 非 admin 保留数量与布尔，脱敏 ID 与文�
     });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const step = body.trace.steps[0];
   // 数量与布尔不泄露内容，保留；ID 能反推具体条目，与文本一起打码
   assert.equal(step.outputs.count, 7);
@@ -314,7 +314,7 @@ test('handleInterfaceDetail 非 admin 保留数量与布尔，脱敏 ID 与文�
 });
 
 test('handleInterfaceDetail 非 admin 诊断不含源名但保留候选数', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     traceStep('匹配·搜索与候选评分', Date.now(), {
@@ -322,13 +322,13 @@ test('handleInterfaceDetail 非 admin 诊断不含源名但保留候选数', asy
     });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   assert.match(body.trace.diagnosis.conclusion, /从 12 条候选中匹配到 1 条候选/);
   assert.doesNotMatch(body.trace.diagnosis.conclusion, /bilibili/, '结论不得泄露脱敏后的源名');
 });
 
 test('handleInterfaceDetail 非 admin token 隐藏配置生效记录中的候选项，保留结构与计数', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     recordConfigEffect('STRICT_TITLE_MATCH', {
@@ -339,7 +339,7 @@ test('handleInterfaceDetail 非 admin token 隐藏配置生效记录中的候选
     traceStep('搜索·逐源检索', Date.now(), { outputs: { count: 0 } });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const change = body.trace.steps[0].changes[0];
   assert.equal(change.config, 'STRICT_TITLE_MATCH');
   assert.equal(change.label, '严格标题匹配');
@@ -352,7 +352,7 @@ test('handleInterfaceDetail 非 admin token 隐藏配置生效记录中的候选
 });
 
 test('handleInterfaceDetail 非 admin token 保留变换记录中的计数与标记', async () => {
-  useToken('user-tok', 'admin-tok');
+  const auth = useToken('user-tok', 'admin-tok');
   const trace = createTrace('GET', '/x');
   runWithTrace(trace, () => {
     recordConfigEffect('BLOCKED_WORDS', {
@@ -362,7 +362,7 @@ test('handleInterfaceDetail 非 admin token 保留变换记录中的计数与标
     traceStep('弹幕·抓取与过滤', Date.now(), { outputs: { count: 10 } });
     finishTrace(trace);
   });
-  const body = await (await handleInterfaceDetail(trace.id)).json();
+  const body = await (await handleInterfaceDetail(trace.id, auth)).json();
   const change = body.trace.steps[0].changes[0];
   assert.deepEqual(change.before, { 弹幕条数: 12, 生效规则数: 2 }, '计数不属于隐私，应原样保留');
   assert.deepEqual(change.after, { 弹幕条数: 10 });

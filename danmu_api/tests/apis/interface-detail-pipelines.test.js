@@ -442,7 +442,6 @@ test('handleFavoriteAdd 使用固定 reason 并在非管理员视图遮罩收藏
   assert.equal(writeStep.inputs.favoriteName, '敏感收藏');
 
   finishTrace(trace);
-  globals.currentToken = 'user-tok';
   const body = await (await handleInterfaceDetail(trace.id)).json();
   const maskedWrite = body.trace.steps.find(step => step.name === '收藏·写入');
   assert.equal(maskedWrite.reason, '已收藏');
@@ -475,7 +474,6 @@ test('收藏异常分支使用固定 reason 且非管理员只看到打码后的
     assert.ok(failedStep.error, '原始异常应保留在会被脱敏的 error 字段');
 
     finishTrace(trace);
-    globals.currentToken = 'user-tok';
     const body = await (await handleInterfaceDetail(trace.id)).json();
     const maskedStep = body.trace.steps.find(item => item.name === step);
     assert.equal(maskedStep.reason, reason);

@@ -101,6 +101,24 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
   if (path.length > 1) path = path.replace(/\/+$/, "");
   const method = req.method;
 
+  // --- 校验 token ---
+  const parts = path.split("/").filter(Boolean); // 去掉空段
+
+  const knownApiPaths = ["api", "v1", "v2", "search", "match", "favorite", "bangumi", "comment", "danmaku", "local-danmu"];
+
+  const firstPart = parts[0] || "";
+  const isDefaultToken = globals.token === "87654321";
+  const isAdmin = Boolean(globals.adminToken) && firstPart === globals.adminToken;
+  const isExplicitUser = Boolean(globals.token) && firstPart === globals.token;
+  const explicitToken = isAdmin || isExplicitUser ? firstPart : '';
+  const isDefaultApi = isDefaultToken && knownApiPaths.includes(firstPart);
+  const auth = {
+    isAdmin,
+    isUser: isExplicitUser || isDefaultApi,
+    token: explicitToken || (isDefaultApi ? globals.token : ''),
+  };
+  const tokenlessPath = explicitToken ? "/" + parts.slice(1).join("/") : path;
+
   globals.deployPlatform = deployPlatform;
   if (deployPlatform === "node") {
     await judgeLocalCacheValid(path, deployPlatform);
@@ -138,27 +156,6 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     }
   }
 
-  // --- 校验 token ---
-  const parts = path.split("/").filter(Boolean); // 去掉空段
-
-  const knownApiPaths = ["api", "v1", "v2", "search", "match", "favorite", "bangumi", "comment", "danmaku", "local-danmu"];
-
-  const firstPart = parts[0] || "";
-  const isDefaultToken = globals.token === "87654321";
-  const isValidToken = firstPart === globals.token || firstPart === globals.adminToken;
-  const explicitToken = firstPart === globals.token || (globals.adminToken && firstPart === globals.adminToken)
-    ? firstPart
-    : "";
-
-  globals.currentToken = 
-    isValidToken ? firstPart :
-    isDefaultToken && (firstPart === "87654321" || knownApiPaths.includes(firstPart)) ? 
-      (firstPart === "87654321" ? firstPart : "87654321") :
-    "";
-
-  // 自定义 TOKEN 时收藏接口必须显式携带 token；默认 TOKEN=87654321 时保持无 token 兼容。
-  // FAVORITE_REQUIRE_ADMIN 开启后，无论 TOKEN 是否为默认值，都只能使用 ADMIN_TOKEN。
-  const tokenlessPath = explicitToken ? "/" + parts.slice(1).join("/") : path;
   const requestTrace = currentTrace();
   if (requestTrace) {
     requestTrace.path = tokenlessPath;
@@ -174,7 +171,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
         401
       );
     }
-    if (globals.favoriteRequireAdmin && (!globals.adminToken || explicitToken !== globals.adminToken)) {
+    if (globals.favoriteRequireAdmin && !auth.isAdmin) {
       return jsonResponse(
         { errorCode: 403, success: false, message: "权限不足", errorMessage: "Favorite API requires ADMIN_TOKEN" },
         403
@@ -296,16 +293,16 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
   }
 
   // 如果 token 是默认值 87654321
-  if (globals.token === "87654321") {
+  if (isDefaultToken) {
     if (parts.length > 0) {
       // 如果第一段是正确的默认 token
-      if (parts[0] === "87654321" || parts[0] === globals.adminToken) {
+      if (explicitToken) {
         // 移除 token，继续处理
         path = "/" + parts.slice(1).join("/");
       } else if (!knownApiPaths.includes(parts[0])) {
         // 对于 /api/config 路径，我们允许无 token 访问，但返回有限信息
         if (path === "/api/config" && method === "GET") {
-          return handleConfig(false); // 无权限
+          return handleConfig(); // 无权限
         }
         // 第一段不是已知的 API 路径，可能是错误的 token
         // 返回 401
@@ -319,10 +316,10 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     }
   } else {
     // token 不是默认值，必须严格校验
-    if (parts.length < 1 || (parts[0] !== globals.token && parts[0] !== globals.adminToken)) {
+    if (!explicitToken) {
       // 对于 /api/config 路径，如果使用默认 token，我们允许无 token 访问，但返回有限信息
       if (path === "/api/config" && method === "GET") {
-        return handleConfig(false); // 无权限
+        return handleConfig(); // 无权限
       }
       // 收藏列表是公开只读接口；其他接口仍需严格校验 token
       if (!isFavoriteListRequest) {
@@ -340,8 +337,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // 系统管理接口鉴权：只看请求实际携带的 token（explicitToken），避免默认 token 兼容垫片被用来自我授权
   if (ADMIN_ONLY_PATH_PATTERNS.some((pattern) => pattern.test(path))) {
-    const isAdminRequest = Boolean(globals.adminToken) && explicitToken === globals.adminToken;
-    if (!isAdminRequest) {
+    if (!auth.isAdmin) {
       const errorMessage = globals.adminToken
         ? "Unauthorized: 系统管理接口需要 ADMIN_TOKEN"
         : "Unauthorized: 系统管理接口需要先设置 ADMIN_TOKEN";
@@ -362,17 +358,15 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // GET /api/config - 获取配置信息 (需要 token)
   if (path === "/api/config" && method === "GET") {
-    return handleConfig(true); // 有权限
+    return handleConfig(auth); // 有权限
   }
 
   const isLocalDanmuUpload = (path === '/api/local-danmu/upload' || path === '/api/v2/local-danmu/upload') && method === 'POST';
   const isLocalDanmuList = (path === '/api/local-danmu/list' || path === '/api/v2/local-danmu/list') && method === 'GET';
   const localResourceMatch = path.match(/^\/api(?:\/v2)?\/local-danmu\/([^/]+)$/);
   if (isLocalDanmuUpload || isLocalDanmuList || (localResourceMatch && (method === 'GET' || method === 'DELETE' || method === 'PATCH'))) {
-    const isAdmin = !!globals.adminToken && globals.currentToken === globals.adminToken;
-    const isUser = !!globals.token && globals.currentToken === globals.token;
-    if (!isAdmin && !isUser) return jsonResponse({ errorCode: 401, success: false, errorMessage: 'Unauthorized' }, 401);
-    if ((isLocalDanmuUpload || method === 'DELETE' || method === 'PATCH') && !isAdmin && !globals.localDanmuNotRequireAdmin) {
+    if (!auth.isAdmin && !auth.isUser) return jsonResponse({ errorCode: 401, success: false, errorMessage: 'Unauthorized' }, 401);
+    if ((isLocalDanmuUpload || method === 'DELETE' || method === 'PATCH') && !auth.isAdmin && !globals.localDanmuNotRequireAdmin) {
       return jsonResponse({ errorCode: 403, success: false, errorMessage: 'Local danmu upload and deletion require ADMIN_TOKEN or LOCAL_DANMU_NOT_REQUIRE_ADMIN=true' }, 403);
     }
     if (isLocalDanmuUpload) return handleLocalDanmuUpload(req);
@@ -385,13 +379,13 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // GET /api/reqrecords - 获取请求记录 (需要 token)
   if (path === "/api/reqrecords" && method === "GET") {
-    return handleReqRecords();
+    return handleReqRecords(auth);
   }
 
   // GET /api/interface-detail/:id - 获取单条请求的处理详情（接口详情）
   const interfaceDetailMatch = path.match(/^\/api\/interface-detail\/([^/]+)\/?$/);
   if (interfaceDetailMatch && method === 'GET') {
-    return handleInterfaceDetail(interfaceDetailMatch[1]);
+    return handleInterfaceDetail(interfaceDetailMatch[1], auth);
   }
 
   log("info", `[system] [server] ${path}`);
@@ -455,7 +449,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // GET /
   if (path === "/" && method === "GET" && !isFongmiDanmakuRequest(path, method, url)) {
-    return handleUI();
+    return handleUI(auth);
   }
 
   const needsTitleMapping = isFongmiDanmakuRequest(path, method, url)
@@ -611,7 +605,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // GET /api/logs
   if (path === "/api/logs" && method === "GET") {
-    return handleLogs();
+    return handleLogs(auth);
   }
 
   // POST /api/title-mapping/refresh - 管理员手动刷新远程映射表
@@ -625,7 +619,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
   }
 
   if (path === '/api/debug/forward-trace') {
-    if (!isValidToken) {
+    if (!explicitToken) {
       return jsonResponse({ success: false, errorMessage: 'Explicit token required for Forward traces' }, 401);
     }
     if (method === 'POST') {

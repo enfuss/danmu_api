@@ -18,13 +18,7 @@ import { startFavoriteScheduler, stopFavoriteScheduler } from './utils/favorite-
 import { formatHostForUrl, listenOnAllInterfaces } from './utils/server-listen-util.js';
 import { ensureRemoteTitleMapping } from './utils/remote-title-mapping-util.js';
 import { ensureRemoteAutoMatchMapping } from './utils/auto-match-mapping-url-util.js';
-
-// 读取 Node HTTP 请求体的原始字节，避免多字节字符和上传文件在分块读取时被破坏。
-async function readRequestBody(req) {
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  return Buffer.concat(chunks);
-}
+import { getRequestBodyLimit, readRequestBody, RequestBodyTooLarge } from './utils/request-body-util.js';
 
 // =====================
 // server.js - 本地node智能启动脚本：根据 Node.js 环境自动选择最优启动模式
@@ -351,7 +345,7 @@ function createServer() {
       // 异步读取 POST/PUT 请求的请求体
       let body;
       if (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH') {
-        body = await readRequestBody(req);
+        body = await readRequestBody(req, getRequestBodyLimit(new URL(fullUrl).pathname, req.method));
       }
 
       // 创建一个 Web API 兼容的 Request 对象
@@ -404,6 +398,11 @@ function createServer() {
       // 发送响应数据
       res.end(buffer);
     } catch (error) {
+      if (error instanceof RequestBodyTooLarge) {
+        res.writeHead(413, { 'Connection': 'close', 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ success: false, errorMessage: 'Request body is too large' }));
+        return;
+      }
       console.error('Server error:', error);
       res.statusCode = 500;
       res.end('Internal Server Error');

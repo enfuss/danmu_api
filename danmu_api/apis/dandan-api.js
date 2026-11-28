@@ -1,5 +1,6 @@
 import { globals } from '../configs/globals.js';
 import { getPageTitle, jsonResponse, httpGet, sourceLogContext, runWithHttpCache, httpCacheContext } from '../utils/http-util.js';
+import { isVideoHost, parseHttpDestination } from '../utils/outbound-url-util.js';
 import { log } from '../utils/log-util.js'
 import { simplized } from '../utils/zh-util.js';
 import { platformKey, platformTitleKey } from '../utils/platform-util.js';
@@ -135,30 +136,30 @@ async function resolveUrlDuration(url) {
     let targetUrl = url;
     let segmentResult = null;
 
-    if (targetUrl.includes('.qq.com')) {
+    if (isVideoHost(targetUrl, 'qq.com')) {
       segmentResult = await sourceLogContext.run('tencent', () => tencentSource.getComments(targetUrl, 'qq', true));
-    } else if (targetUrl.includes('.iqiyi.com')) {
+    } else if (isVideoHost(targetUrl, 'iqiyi.com')) {
       segmentResult = await sourceLogContext.run('iqiyi', () => iqiyiSource.getComments(targetUrl, 'qiyi', true));
-    } else if (targetUrl.includes('.mgtv.com')) {
+    } else if (isVideoHost(targetUrl, 'mgtv.com')) {
       segmentResult = await sourceLogContext.run('mango', () => mangoSource.getComments(targetUrl, 'imgo', true));
-    } else if (targetUrl.includes('.bilibili.com') || targetUrl.includes('b23.tv')) {
-      if (targetUrl.includes('b23.tv')) {
+    } else if (isVideoHost(targetUrl, 'bilibili.com') || isVideoHost(targetUrl, 'b23.tv')) {
+      if (isVideoHost(targetUrl, 'b23.tv')) {
         targetUrl = await sourceLogContext.run('bilibili', () => bilibiliSource.resolveB23Link(targetUrl));
       }
       segmentResult = await sourceLogContext.run('bilibili', () => bilibiliSource.getComments(targetUrl, 'bilibili1', true));
-    } else if (targetUrl.includes('.youku.com')) {
+    } else if (isVideoHost(targetUrl, 'youku.com')) {
       segmentResult = await sourceLogContext.run('youku', () => youkuSource.getComments(targetUrl, 'youku', true));
-    } else if (targetUrl.includes('.miguvideo.com')) {
+    } else if (isVideoHost(targetUrl, 'miguvideo.com')) {
       segmentResult = await sourceLogContext.run('migu', () => miguSource.getComments(targetUrl, 'migu', true));
-    } else if (targetUrl.includes('.sohu.com')) {
+    } else if (isVideoHost(targetUrl, 'sohu.com')) {
       segmentResult = await sourceLogContext.run('sohu', () => sohuSource.getComments(targetUrl, 'sohu', true));
-    } else if (targetUrl.includes('.le.com')) {
+    } else if (isVideoHost(targetUrl, 'le.com')) {
       segmentResult = await sourceLogContext.run('leshi', () => leshiSource.getComments(targetUrl, 'leshi', true));
-    } else if (targetUrl.includes('.douyin.com') || targetUrl.includes('.ixigua.com')) {
+    } else if (isVideoHost(targetUrl, 'douyin.com') || isVideoHost(targetUrl, 'ixigua.com')) {
       segmentResult = await sourceLogContext.run('xigua', () => xiguaSource.getComments(targetUrl, 'xigua', true));
-    } else if (targetUrl.includes('.mddcloud.com.cn')) {
+    } else if (isVideoHost(targetUrl, 'mddcloud.com.cn')) {
       segmentResult = await sourceLogContext.run('maiduidui', () => maiduiduiSource.getComments(targetUrl, 'maiduidui', true));
-    } else if (targetUrl.includes('.yfsp.tv')) {
+    } else if (isVideoHost(targetUrl, 'yfsp.tv')) {
       segmentResult = await sourceLogContext.run('aiyifan', () => aiyifanSource.getComments(targetUrl, 'aiyifan', true));
     }
 
@@ -818,33 +819,33 @@ async function searchAnimeBody(url, preferAnimeId, preferSource, detailStore, ta
     });
 
     let platform = "unknown";
-    if (queryTitle.includes(".qq.com")) {
+    if (isVideoHost(queryTitle, 'qq.com')) {
       platform = "qq";
-    } else if (queryTitle.includes(".iqiyi.com")) {
+    } else if (isVideoHost(queryTitle, 'iqiyi.com')) {
       platform = "qiyi";
-    } else if (queryTitle.includes(".mgtv.com")) {
+    } else if (isVideoHost(queryTitle, 'mgtv.com')) {
       platform = "imgo";
-    } else if (queryTitle.includes(".youku.com")) {
+    } else if (isVideoHost(queryTitle, 'youku.com')) {
       platform = "youku";
-    } else if (queryTitle.includes(".bilibili.com") || queryTitle.includes('b23.tv')) {
+    } else if (isVideoHost(queryTitle, 'bilibili.com') || isVideoHost(queryTitle, 'b23.tv')) {
       platform = "bilibili1";
-    } else if (queryTitle.includes('.miguvideo.com')) {
+    } else if (isVideoHost(queryTitle, 'miguvideo.com')) {
       platform = "migu";
-    } else if (queryTitle.includes('.sohu.com')) {
+    } else if (isVideoHost(queryTitle, 'sohu.com')) {
       platform = "sohu";
-    } else if (queryTitle.includes('.le.com')) {
+    } else if (isVideoHost(queryTitle, 'le.com')) {
       platform = "leshi";
-    } else if (queryTitle.includes('.douyin.com') || queryTitle.includes('.ixigua.com')) {
+    } else if (isVideoHost(queryTitle, 'douyin.com') || isVideoHost(queryTitle, 'ixigua.com')) {
       platform = "xigua";
-    } else if (queryTitle.includes('.mddcloud.com.cn')) {
+    } else if (isVideoHost(queryTitle, 'mddcloud.com.cn')) {
       platform = "maiduidui";
-    } else if (queryTitle.includes('.yfsp.tv')) {
+    } else if (isVideoHost(queryTitle, 'yfsp.tv')) {
       platform = "aiyifan";
     } else if (isHongguoPlayerUrl(queryTitle)) {
       platform = "hongguo";
     } else if (/(?:bgm|bangumi)\.(?:tv|lol)\/ep\/|chii\.in\/ep\//.test(queryTitle)) {
       platform = "animeko";
-    } else if (queryTitle.includes('ani.gamer.com.tw')) {
+    } else if (isVideoHost(queryTitle, 'ani.gamer.com.tw')) {
       platform = "bahamut";
     }
 
@@ -2322,17 +2323,17 @@ function resolveSourceAndRealId(url) {
  */
 function detectPlatformFromUrl(url) {
   if (String(url).startsWith('hongguo:') || isHongguoPlayerUrl(url)) return 'hongguo';
-  if (url.includes('.qq.com')) return 'tencent';
-  if (url.includes('.iqiyi.com')) return 'iqiyi';
-  if (url.includes('.mgtv.com')) return 'imgo';
-  if (url.includes('.youku.com')) return 'youku';
-  if (url.includes('.bilibili.com') || url.includes('b23.tv')) return 'bilibili';
-  if (url.includes('.miguvideo.com')) return 'migu';
-  if (url.includes('.sohu.com')) return 'sohu';
-  if (url.includes('.le.com')) return 'leshi';
-  if (url.includes('.douyin.com') || url.includes('.ixigua.com')) return 'xigua';
-  if (url.includes('.mddcloud.com.cn')) return 'maiduidui';
-  if (url.includes('.yfsp.tv')) return 'aiyifan';
+  if (isVideoHost(url, 'qq.com')) return 'tencent';
+  if (isVideoHost(url, 'iqiyi.com')) return 'iqiyi';
+  if (isVideoHost(url, 'mgtv.com')) return 'imgo';
+  if (isVideoHost(url, 'youku.com')) return 'youku';
+  if (isVideoHost(url, 'bilibili.com') || isVideoHost(url, 'b23.tv')) return 'bilibili';
+  if (isVideoHost(url, 'miguvideo.com')) return 'migu';
+  if (isVideoHost(url, 'sohu.com')) return 'sohu';
+  if (isVideoHost(url, 'le.com')) return 'leshi';
+  if (isVideoHost(url, 'douyin.com') || isVideoHost(url, 'ixigua.com')) return 'xigua';
+  if (isVideoHost(url, 'mddcloud.com.cn')) return 'maiduidui';
+  if (isVideoHost(url, 'yfsp.tv')) return 'aiyifan';
   return 'unknown';
 }
 
@@ -3317,7 +3318,7 @@ async function fetchMergedComments(url, animeTitle, commentId) {
           try {
             // b23.tv 短链需要先解析为完整 BV URL
             let resolvedId = realId;
-            if (sourceName === 'bilibili' && String(resolvedId).includes('b23.tv')) {
+            if (sourceName === 'bilibili' && isVideoHost(resolvedId, 'b23.tv')) {
               resolvedId = await bilibiliSource.resolveB23Link(resolvedId);
             }
             // 获取原始数据 -> 格式化
@@ -3560,39 +3561,39 @@ export async function getComment(path, queryFormat, segmentFlag, clientIp, inclu
     const commentUrl = cleanUrl;
     const isHongguoUrl = isHongguoPlayerUrl(commentUrl) || isHongguoSeriesId(commentUrl);
 
-    if (url.includes('.qq.com')) {
+    if (isVideoHost(commentUrl, 'qq.com')) {
       danmus = await sourceLogContext.run('tencent', () => tencentSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.iqiyi.com')) {
+    } else if (isVideoHost(commentUrl, 'iqiyi.com')) {
       danmus = await sourceLogContext.run('iqiyi', () => iqiyiSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.mgtv.com')) {
+    } else if (isVideoHost(commentUrl, 'mgtv.com')) {
       danmus = await sourceLogContext.run('mango', () => mangoSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.bilibili.com') || url.includes('b23.tv')) {
+    } else if (isVideoHost(commentUrl, 'bilibili.com') || isVideoHost(commentUrl, 'b23.tv')) {
       // 如果是 b23.tv 短链接，先解析为完整 URL
       let resolvedUrl = commentUrl;
-      if (resolvedUrl.includes('b23.tv')) {
+      if (isVideoHost(resolvedUrl, 'b23.tv')) {
         resolvedUrl = await sourceLogContext.run('bilibili', () => bilibiliSource.resolveB23Link(resolvedUrl));
       }
       danmus = await sourceLogContext.run('bilibili', () => bilibiliSource.getComments(resolvedUrl, plat, segmentFlag));
-    } else if (url.includes('.youku.com')) {
+    } else if (isVideoHost(commentUrl, 'youku.com')) {
       danmus = await sourceLogContext.run('youku', () => youkuSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.miguvideo.com')) {
+    } else if (isVideoHost(commentUrl, 'miguvideo.com')) {
       danmus = await sourceLogContext.run('migu', () => miguSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.sohu.com')) {
+    } else if (isVideoHost(commentUrl, 'sohu.com')) {
       danmus = await sourceLogContext.run('sohu', () => sohuSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.le.com')) {
+    } else if (isVideoHost(commentUrl, 'le.com')) {
       danmus = await sourceLogContext.run('leshi', () => leshiSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.douyin.com') || url.includes('.ixigua.com')) {
+    } else if (isVideoHost(commentUrl, 'douyin.com') || isVideoHost(commentUrl, 'ixigua.com')) {
       danmus = await sourceLogContext.run('xigua', () => xiguaSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.mddcloud.com.cn')) {
+    } else if (isVideoHost(commentUrl, 'mddcloud.com.cn')) {
       danmus = await sourceLogContext.run('maiduidui', () => maiduiduiSource.getComments(commentUrl, plat, segmentFlag));
-    } else if (url.includes('.yfsp.tv')) {
+    } else if (isVideoHost(commentUrl, 'yfsp.tv')) {
       danmus = await sourceLogContext.run('aiyifan', () => aiyifanSource.getComments(commentUrl, plat, segmentFlag));
     } else if (isHongguoUrl) {
       danmus = await sourceLogContext.run('hongguo', () => hongguoSource.getComments(commentUrl, 'hongguo', segmentFlag));
     } else if (/(?:bgm|bangumi)\.(?:tv|lol)\/ep\/|chii\.in\/ep\//.test(url)) {
       const bgmMatch = commentUrl.match(/(?:bgm\.tv|bangumi\.tv|bangumi\.lol|chii\.in)\/ep\/(\d+)/);
       danmus = await sourceLogContext.run('animeko', () => animekoSource.getComments(bgmMatch ? bgmMatch[1] : commentUrl, plat, segmentFlag));
-    } else if (url.includes('ani.gamer.com.tw')) {
+    } else if (isVideoHost(commentUrl, 'ani.gamer.com.tw')) {
       const bahaMatch = commentUrl.match(/sn=(\d+)/);
       danmus = await sourceLogContext.run('bahamut', () => bahamutSource.getComments(bahaMatch ? bahaMatch[1] : commentUrl, plat, segmentFlag));
     }
@@ -3890,39 +3891,39 @@ export async function getCommentByUrl(videoUrl, queryFormat, segmentFlag, includ
     }
 
     // 根据URL域名判断平台并获取弹幕
-    if (url.includes('.qq.com')) {
+    if (isVideoHost(cleanUrl, 'qq.com')) {
       danmus = await sourceLogContext.run('tencent', () => tencentSource.getComments(cleanUrl, "qq", segmentFlag));
-    } else if (url.includes('.iqiyi.com')) {
+    } else if (isVideoHost(cleanUrl, 'iqiyi.com')) {
       danmus = await sourceLogContext.run('iqiyi', () => iqiyiSource.getComments(cleanUrl, "qiyi", segmentFlag));
-    } else if (url.includes('.mgtv.com')) {
+    } else if (isVideoHost(cleanUrl, 'mgtv.com')) {
       danmus = await sourceLogContext.run('mango', () => mangoSource.getComments(cleanUrl, "imgo", segmentFlag));
-    } else if (url.includes('.bilibili.com') || url.includes('b23.tv')) {
+    } else if (isVideoHost(cleanUrl, 'bilibili.com') || isVideoHost(cleanUrl, 'b23.tv')) {
       // 如果是 b23.tv 短链接，先解析为完整 URL
       let resolvedUrl = cleanUrl;
-      if (resolvedUrl.includes('b23.tv')) {
+      if (isVideoHost(resolvedUrl, 'b23.tv')) {
         resolvedUrl = await sourceLogContext.run('bilibili', () => bilibiliSource.resolveB23Link(resolvedUrl));
       }
       danmus = await sourceLogContext.run('bilibili', () => bilibiliSource.getComments(resolvedUrl, "bilibili1", segmentFlag));
-    } else if (url.includes('.youku.com')) {
+    } else if (isVideoHost(cleanUrl, 'youku.com')) {
       danmus = await sourceLogContext.run('youku', () => youkuSource.getComments(cleanUrl, "youku", segmentFlag));
-    } else if (url.includes('.miguvideo.com')) {
+    } else if (isVideoHost(cleanUrl, 'miguvideo.com')) {
       danmus = await sourceLogContext.run('migu', () => miguSource.getComments(cleanUrl, "migu", segmentFlag));
-    } else if (url.includes('.sohu.com')) {
+    } else if (isVideoHost(cleanUrl, 'sohu.com')) {
       danmus = await sourceLogContext.run('sohu', () => sohuSource.getComments(cleanUrl, "sohu", segmentFlag));
-    } else if (url.includes('.le.com')) {
+    } else if (isVideoHost(cleanUrl, 'le.com')) {
       danmus = await sourceLogContext.run('leshi', () => leshiSource.getComments(cleanUrl, "leshi", segmentFlag));
-    } else if (url.includes('.douyin.com') || url.includes('.ixigua.com')) {
+    } else if (isVideoHost(cleanUrl, 'douyin.com') || isVideoHost(cleanUrl, 'ixigua.com')) {
       danmus = await sourceLogContext.run('xigua', () => xiguaSource.getComments(cleanUrl, "xigua", segmentFlag));
-    } else if (url.includes('.mddcloud.com.cn')) {
+    } else if (isVideoHost(cleanUrl, 'mddcloud.com.cn')) {
       danmus = await sourceLogContext.run('maiduidui', () => maiduiduiSource.getComments(cleanUrl, "maiduidui", segmentFlag));
-    } else if (url.includes('.yfsp.tv')) {
+    } else if (isVideoHost(cleanUrl, 'yfsp.tv')) {
       danmus = await sourceLogContext.run('aiyifan', () => aiyifanSource.getComments(cleanUrl, "aiyifan", segmentFlag));
     } else if (isHongguoPlayerUrl(cleanUrl)) {
       danmus = await sourceLogContext.run('hongguo', () => hongguoSource.getComments(cleanUrl, "hongguo", segmentFlag));
     } else {
       // 如果不是已知平台，尝试第三方弹幕服务器
       const urlPattern = /^(https?:\/\/)?([\w.-]+)\.([a-z]{2,})(\/.*)?$/i;
-      if (urlPattern.test(cleanUrl)) {
+      if (parseHttpDestination(cleanUrl) && urlPattern.test(cleanUrl)) {
         danmus = await sourceLogContext.run('other', () => otherSource.getComments(cleanUrl, "other_server", segmentFlag));
       }
     }

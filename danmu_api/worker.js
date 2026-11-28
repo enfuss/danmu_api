@@ -1,5 +1,7 @@
 import { Globals } from './configs/globals.js';
-import { jsonResponse } from './utils/http-util.js';
+import { jsonResponse, runWithHttpDestinationPolicy } from './utils/http-util.js';
+import { segmentDestinationValidator } from './utils/outbound-url-util.js';
+import { publicSegmentAgent } from './utils/public-segment-transport.js';
 import { log, formatLogMessage } from './utils/log-util.js'
 import { getFavoriteCachesFromRedis, judgeRedisValid, initializePersistentCaches } from "./utils/redis-util.js";
 import { cleanupExpiredIPs, findUrlById, getCommentCache, judgeLocalCacheValid } from "./utils/cache-util.js";
@@ -592,7 +594,17 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
         );
       }
 
-      // 通过URL和平台获取分段弹幕
+      const validate = segmentDestinationValidator(segment.type);
+      if (validate) {
+        segment.url = segment.url.trim();
+        if (!validate(segment.url)) {
+          return jsonResponse({ errorCode: 400, success: false, errorMessage: 'Invalid segment destination' }, 400);
+        }
+        const agent = deployPlatform === 'node' || deployPlatform === 'huggingface'
+          ? publicSegmentAgent() : undefined;
+        return runWithHttpDestinationPolicy({ validate, agent }, () => getSegmentComment(segment, queryFormat));
+      }
+      // Sources without a direct segment destination derive the request from an ID or configured origin.
       return getSegmentComment(segment, queryFormat);
     } catch (error) {
       log("error", `[system] [server] Error processing segmentcomment request: ${error.message}`);

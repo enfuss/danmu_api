@@ -3,12 +3,28 @@ import { log } from './log-util.js'
 import { AsyncLocalStorage } from 'node:async_hooks';
 import https from 'node:https';
 import http from 'node:http';
+import { isSupportedVideoDestination } from './outbound-url-util.js';
 
 // 跨异步生命周期链路的日志上下文追踪器
 export const sourceLogContext = new AsyncLocalStorage();
 
 // 单次搜索请求内的 HTTP 响应复用缓存: 相同 URL 的重复 GET 直接复用, 借助 AsyncLocalStorage 实现请求级隔离
 export const httpCacheContext = new AsyncLocalStorage();
+const destinationPolicy = new AsyncLocalStorage();
+
+export function runWithHttpDestinationPolicy(policy, fn) {
+  return destinationPolicy.run(policy, fn);
+}
+
+async function fetchWithDestinationPolicy(policy, url, options) {
+  if (!policy.validate(url)) throw new Error('Destination rejected by the outbound request policy');
+  // Never allow the platform endpoint to redirect to a different destination.
+  if (policy.agent) {
+    const { default: fetch } = await import('node-fetch');
+    return fetch(url, { ...options, redirect: 'error', agent: policy.agent });
+  }
+  return fetch(url, { ...options, redirect: 'error' });
+}
 
 export function runWithHttpCache(fn) {
   return httpCacheContext.run(new Map(), fn);
@@ -93,10 +109,11 @@ function shouldUseNodeFetch() {
 }
 
 export async function httpGet(url, options = {}) {
+  const policy = destinationPolicy.getStore();
   // 单次搜索请求内 HTTP 响应复用: 若当前请求上下文已激活复用缓存且本 URL 已缓存, 直接返回克隆结果, 跳过重复网络请求
   const requestHttpCache = httpCacheContext.getStore();
   // 重试调用传入 bypassCache 时跳过复用，避免复用首次已缓存的失败响应而令重试被静默吞掉
-  const bypassCache = options.bypassCache === true;
+  const bypassCache = Boolean(policy) || options.bypassCache === true;
   if (requestHttpCache && !bypassCache && requestHttpCache.has(url)) {
     const cached = requestHttpCache.get(url);
     log("info", `[${sourceLogContext.getStore() || 'system'}] [请求复用] 复用请求内已缓存的 HTTP 响应, 跳过重复请求: ${url}`);
@@ -140,7 +157,11 @@ export async function httpGet(url, options = {}) {
     try {
       // 兼容iOS巨魔或旧版Node：使用node-fetch替代内置fetch
       let response;
-      if (shouldUseNodeFetch()) {
+      if (policy) {
+        response = await fetchWithDestinationPolicy(policy, url, {
+          method: 'GET', headers: options.headers, signal: controller.signal,
+        });
+      } else if (shouldUseNodeFetch()) {
         const fetch = (await import('node-fetch')).default;
         response = await fetch(url, {
           method: 'GET',
@@ -330,6 +351,7 @@ export async function httpGet(url, options = {}) {
 }
 
 export async function httpPost(url, body, options = {}) {
+  const policy = destinationPolicy.getStore();
   // 从 options 中获取重试次数，默认为 0
   const maxRetries = parseInt(options.retries || '0', 10) || 0;
   const validStatusCodes = Array.isArray(options.validStatusCodes) ? options.validStatusCodes : [];
@@ -378,7 +400,9 @@ export async function httpPost(url, body, options = {}) {
     try {
       // 兼容iOS巨魔或旧版Node：使用node-fetch替代内置fetch
       let response;
-      if (shouldUseNodeFetch()) {
+      if (policy) {
+        response = await fetchWithDestinationPolicy(policy, url, fetchOptions);
+      } else if (shouldUseNodeFetch()) {
         const fetch = (await import('node-fetch')).default;
         response = await fetch(url, { ...fetchOptions, agent: nodeFetchAgent });
       } else {
@@ -557,9 +581,11 @@ export async function httpDelete(url, options = {}) {
 }
 
 export async function getPageTitle(url) {
+  if (!isSupportedVideoDestination(url)) return url;
   try {
     // 使用 httpGet 获取网页内容
     const response = await httpGet(url, {
+      allow_redirects: false,
       headers: {
         'User-Agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15'
       }

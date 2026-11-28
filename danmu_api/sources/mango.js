@@ -8,6 +8,9 @@ import { rgbToInt } from "../utils/danmu-util.js";
 import { md5, convertToAsciiSum } from "../utils/codec-util.js";
 import { addAnime, removeEarliestAnime } from "../utils/cache-util.js";
 import { SegmentListResponse } from '../models/dandan-model.js';
+import { segmentDestinationValidator } from '../utils/outbound-url-util.js';
+
+const isMangoSegmentDestination = segmentDestinationValidator('imgo');
 
 // =====================
 // 获取芒果TV弹幕
@@ -660,9 +663,11 @@ export default class MangoSource extends BaseSource {
       });
       const ctlBarrage = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
 
-      // 检查数据结构
-      if (!ctlBarrage.data || !ctlBarrage.data.cdn_list || !ctlBarrage.data.cdn_version) {
-        log("warn", `[mango] 新API缺少必要字段，返回空分段列表`);
+      const cdnHost = ctlBarrage.data?.cdn_list?.split(',')[0]?.trim();
+      const cdnVersion = ctlBarrage.data?.cdn_version;
+      const cdnBase = cdnHost && cdnVersion ? `https://${cdnHost}/${cdnVersion}/` : '';
+      if (!isMangoSegmentDestination(cdnBase)) {
+        log("warn", `[mango] 新 API 没有返回受支持的 CDN，使用旧版分段接口`);
         useNewApi = false;
       }
 
@@ -681,15 +686,12 @@ export default class MangoSource extends BaseSource {
         }
       } else {
         const totalSegments = Math.ceil(time_to_second(time) / 60); // 每1分钟一个分段
-        const cdnList = ctlBarrage.data.cdn_list.split(',')[0];
-        const cdnVersion = ctlBarrage.data.cdn_version;
-
         for (let i = 0; i < totalSegments; i++) {
           segmentList.push({
             "type": "imgo",
             "segment_start": i * 60,  // 每段开始时间（秒）
             "segment_end": Math.min((i + 1) * 60, time_to_second(time)), // 每段结束时间（秒）
-            "url": `https://${cdnList}/${cdnVersion}/${i}.json`  // 每段弹幕URL
+            "url": `${cdnBase}${i}.json`  // 每段弹幕URL
           });
         }
       }

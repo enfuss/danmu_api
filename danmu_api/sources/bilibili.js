@@ -11,6 +11,7 @@ import { SegmentListResponse } from '../models/dandan-model.js';
 import { simplized } from "../utils/zh-util.js";
 import { getTmdbJaOriginalTitle, smartTitleReplace } from "../utils/tmdb-util.js";
 import { searchBangumiData } from '../utils/bangumi-data-util.js';
+import { isHostWithin, parseHttpDestination } from '../utils/outbound-url-util.js';
 
 // =====================
 // 获取b站弹幕
@@ -32,6 +33,8 @@ export default class BilibiliSource extends BaseSource {
 
   // 解析 b23.tv 短链接
   async resolveB23Link(shortUrl) {
+    const shortLink = parseHttpDestination(shortUrl);
+    if (shortLink?.hostname !== 'b23.tv') return null;
     let timeoutId;
     try {
       log("info", `[bilibili] 正在解析 b23.tv 短链接: ${shortUrl}`);
@@ -52,10 +55,10 @@ export default class BilibiliSource extends BaseSource {
       });
 
       const location = response.headers?.get?.('location') || response.headers?.get?.('Location');
-      const finalUrl = location ? new URL(location, shortUrl).toString() : response.url;
-      if (finalUrl && finalUrl !== shortUrl) {
-        log("info", `[bilibili] b23.tv 短链接已解析为: ${finalUrl}`);
-        return finalUrl;
+      const finalUrl = parseHttpDestination(location ? new URL(location, shortLink).href : response.url);
+      if (finalUrl && isHostWithin(finalUrl.hostname, 'bilibili.com')) {
+        log("info", `[bilibili] b23.tv 短链接已解析为: ${finalUrl.href}`);
+        return finalUrl.href;
       }
 
       log("error", "[bilibili] 无法解析 b23.tv 短链接");

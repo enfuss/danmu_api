@@ -3,6 +3,7 @@ import { log } from './log-util.js'
 import { simpleHash, serializeValue } from "./codec-util.js";
 import { loadFavorites } from './favorite-util.js';
 import { queryCacheKeys, canPersistCacheKey, cacheSnapshotValue, restoreQueryCache, getLocalCaches, judgeLocalCacheValid } from './cache-util.js';
+import { DIAGNOSTIC_FILE_LIMITS } from './diagnostics-util.js';
 
 let initializing = null;
 let persistentCachesInitializing = null;
@@ -236,6 +237,16 @@ export async function initializePersistentCaches(deployPlatform) {
         // 所有后端均未提供有效计数器或 ID 时才兜底，避免损坏副本抬高健康快照的编号。
         globals.episodeNum = Math.max(globals.episodeNum, Date.now());
         log('warn', '[cache] 持久化恢复不完整，使用进程内存；失败后端的查询数据写入暂停至重启');
+      }
+    }
+    if (restored.diagnosticBackends?.size) {
+      const keys = [...DIAGNOSTIC_FILE_LIMITS.keys()];
+      if (restored.diagnosticBackends.has('localRedis') && globals.queryCacheWritable.localRedis) {
+        const { updateLocalRedisCaches } = await import('./local-redis-util.js');
+        await updateLocalRedisCaches({ keys });
+      }
+      if (restored.diagnosticBackends.has('upstash') && globals.queryCacheWritable.upstash) {
+        await updateRedisCaches({ keys });
       }
     }
     if (globals.redisValid) await getRedisCaches();

@@ -562,6 +562,7 @@ test('persistent cache regression: Local Redis priority and independent backends
       const animes = [{ animeId: 1, links }];
       const preference = { saved: { preferBySeason: { 1: 1 }, explicitBySeason: { 1: true } } };
       const records = [{ path: '/api/v2/search/anime', time: 123 }];
+      const sanitizedRecords = [{ requestId: null, interface: '/api/v2/search/anime', timestamp: new Date(123).toISOString(), method: 'GET', clientIp: 'unknown', statusCode: null }];
       backend.set('animes', JSON.stringify(animes)); backend.set('episodeIds', JSON.stringify(links));
       backend.set('lastSelectMap', '{}'); backend.set('reqRecords', '[]'); backend.set('todayReqNum', '0');
       remote.set('lastSelectMap', JSON.stringify(preference));
@@ -570,10 +571,10 @@ test('persistent cache regression: Local Redis priority and independent backends
       await initializePersistentCaches('node');
       assert.deepEqual(Globals.animes, animes); assert.deepEqual(Globals.episodeIds, links);
       assert.deepEqual(Object.fromEntries(Globals.lastSelectMap), preference);
-      assert.deepEqual(Globals.reqRecords, records); assert.equal(Globals.todayReqNum, 7);
+      assert.deepEqual(Globals.reqRecords, sanitizedRecords); assert.equal(Globals.todayReqNum, 7);
       await local.updateLocalRedisCaches();
       assert.deepEqual(JSON.parse(backend.get('lastSelectMap')), preference);
-      assert.deepEqual(JSON.parse(backend.get('reqRecords')), records); assert.equal(backend.get('todayReqNum'), '7');
+      assert.deepEqual(JSON.parse(backend.get('reqRecords')), sanitizedRecords); assert.equal(backend.get('todayReqNum'), '7');
     });
     await isolated('index-only primary does not mix IDs with a complete file snapshot', { LOCAL_CACHE_ENABLED: 'true' }, async () => {
       backend.set('episodeIds', '[{"id":12000,"url":"https://example.com/old-primary"}]');
@@ -664,17 +665,21 @@ test('persistent cache regression: Local Redis priority and independent backends
         assert.equal(clients.length, 1);
       } finally { search.mock.restore(); }
     });
-    await isolated('corrupt auxiliary file is backed up without blocking healthy query data', { LOCAL_REDIS_URL: '', LOCAL_CACHE_ENABLED: 'true' }, async env => {
+    await isolated('corrupt diagnostic file is discarded without blocking healthy query data', { LOCAL_REDIS_URL: '', LOCAL_CACHE_ENABLED: 'true' }, async env => {
       await file('animes', [{ animeId: 'saved' }]);
       await fs.writeFile('.cache/reqRecords', 'broken json');
+      await fs.writeFile('.cache/reqRecords.bak-123-456-1', 'legacy confidential payload');
+      const oversized = await fs.open('.cache/pipelineTraces', 'w');
+      await oversized.truncate(10_000_001);
+      await oversized.close();
       assert.equal((await request(env, '/api/v2/comment/999')).status, 404);
       assert.equal(Globals.animes[0].animeId, 'saved');
       assert.equal(Globals.queryCacheWritable.file, true);
       await cache.updateLocalCaches();
       assert.ok(Array.isArray(await storedFile('reqRecords')));
       const backups = (await fs.readdir('.cache')).filter(name => name.startsWith('reqRecords.bak-'));
-      assert.equal(backups.length, 1);
-      assert.equal(await fs.readFile('.cache/' + backups[0], 'utf8'), 'broken json');
+      assert.equal(backups.length, 0);
+      assert.deepEqual(await storedFile('pipelineTraces'), []);
     });
     await isolated('corrupt core file preserves its backup and healthy ID mappings', { LOCAL_REDIS_URL: '', LOCAL_CACHE_ENABLED: 'true' }, async () => {
       await file('episodeIds', [{ id: 12000, url: 'https://example.com/old', title: '第1集' }]);

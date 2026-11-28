@@ -1,8 +1,9 @@
+import { diagnosticRoute, diagnosticIp, sanitizeTrace } from './utils/diagnostics-util.js';
 import { Globals } from './configs/globals.js';
 import { jsonResponse, runWithHttpDestinationPolicy } from './utils/http-util.js';
 import { segmentDestinationValidator } from './utils/outbound-url-util.js';
 import { publicSegmentAgent } from './utils/public-segment-transport.js';
-import { log, formatLogMessage } from './utils/log-util.js'
+import { log, getDiagnosticSecrets } from './utils/log-util.js';
 import { getFavoriteCachesFromRedis, judgeRedisValid, initializePersistentCaches } from "./utils/redis-util.js";
 import { cleanupExpiredIPs, findUrlById, getCommentCache, judgeLocalCacheValid } from "./utils/cache-util.js";
 import { formatDanmuResponse } from "./utils/danmu-util.js";
@@ -25,7 +26,7 @@ import {
 } from "./utils/cookie-util.js";
 import { ensureRemoteTitleMapping } from './utils/remote-title-mapping-util.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createTrace, currentTrace, finishTrace, markHandlerStart, maskTraceQueryString, runWithTrace, setTracePersistHook, traceStep, useAsyncLocalStorage } from './utils/pipeline-trace.js';
+import { createTrace, currentTrace, finishTrace, markHandlerStart, runWithTrace, setTracePersistHook, traceStep, useAsyncLocalStorage } from './utils/pipeline-trace.js';
 
 // 注入异步上下文实现，使追踪状态按请求隔离
 useAsyncLocalStorage(AsyncLocalStorage);
@@ -142,9 +143,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     }
   }
 
-  log("info", `[system] [server] request url: ${JSON.stringify(url)}`);
-  log("info", `[system] [server] request path: ${path}`);
-  log("info", `[system] [server] client ip: ${clientIp}`);
+  clientIp = diagnosticIp(clientIp);
 
   // --- IP 黑名单拦截 ---
   if (globals.ipBlacklist?.length) {
@@ -158,11 +157,6 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     }
   }
 
-  const requestTrace = currentTrace();
-  if (requestTrace) {
-    requestTrace.path = tokenlessPath;
-    requestTrace.query = maskTraceQueryString(url.search);
-  }
   const isFavoriteRequest = /(?:^|\/)favorite(?:\/|$)/.test(tokenlessPath);
   const isFavoriteListRequest = method === "GET"
     && /^\/(?:api\/v2\/|api\/|v2\/)?favorite\/list$/.test(tokenlessPath);
@@ -196,88 +190,6 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     }
   }
 
-  // 检查路径是否包含指定的接口关键字
-  const targetPaths = [
-    '/api/v2/search/anime',
-    '/api/v2/match',
-    '/api/v2/favorite',
-    '/api/v2/search/episodes',
-    '/api/v2/fongmi/danmaku',
-    '/danmaku',
-    '/api/v2/bangumi',
-    '/api/v2/comment',
-    '/api/v2/segmentcomment'
-  ];
-
-  // 识别 FongMi 根地址或指定业务接口，记录请求历史和今日请求数。
-  if (isFongmiDanmakuRequest(tokenlessPath, method, url) || targetPaths.some(targetPath => path.includes(targetPath))) {
-    // 更新今日请求计数
-    // 从 reqRecords 最后一个元素获取上一个请求的时间
-    const lastRecord = globals.reqRecords.length > 0 ? globals.reqRecords[globals.reqRecords.length - 1] : null;
-    const currentDate = new Date().toDateString();
-
-    if (lastRecord) {
-      const lastDate = new Date(lastRecord.timestamp).toDateString();
-      log("info", `[system] [server] currentDate: ${currentDate}`);
-      log("info", `[system] [server] lastDate: ${lastDate}`);
-      if (lastDate !== currentDate) {
-        // 新的一天，重置计数
-        globals.todayReqNum = 1;
-      } else {
-        // 同一天，计数加1
-        globals.todayReqNum++;
-      }
-    } else {
-      // 没有历史记录，重置为1
-      globals.todayReqNum = 1;
-    }
-
-    // 处理路径，只保留从/api/v2开始的部分
-    let normalizedPath = req.url;
-    const apiV2Index = normalizedPath.indexOf('/api/v2');
-    if (apiV2Index !== -1) {
-      normalizedPath = normalizedPath.substring(apiV2Index);
-    }
-
-    // 获取请求体JSON（如果是POST/PUT/PATCH请求）
-    let requestBody = null;
-    if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
-      try {
-        const clonedReq = req.clone();
-        const contentType = clonedReq.headers.get('content-type') || '';
-        if (contentType.includes('application/json')) {
-          requestBody = await clonedReq.json();
-        } else {
-          // 尝试解析为JSON，即使content-type不匹配
-          const text = await clonedReq.text();
-          if (text) {
-            requestBody = JSON.parse(text);
-          }
-        }
-      } catch (e) {
-        // JSON解析失败，保持为null
-        requestBody = null;
-      }
-    }
-
-    // 记录请求历史，包括接口/参数/请求时间
-    const requestRecord = {
-      requestId: currentTrace()?.id ?? null,
-      interface: normalizedPath,
-      params: requestBody, // 请求体JSON
-      timestamp: new Date().toISOString(), // 请求时间
-      method: method, // HTTP方法
-      clientIp: clientIp // 客户端IP
-    };
-
-    globals.reqRecords.push(requestRecord);
-
-    // 限制记录数量不超过 MAX_RECORDS
-    if (globals.reqRecords.length > globals.MAX_RECORDS) {
-      globals.reqRecords = globals.reqRecords.slice(-globals.MAX_RECORDS);
-    }
-  }
-
   // GET /
   if (path === "/" && method === "GET" && !isFongmiDanmakuRequest(path, method, url)) {
     return handleUI();
@@ -308,7 +220,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
         }
         // 第一段不是已知的 API 路径，可能是错误的 token
         // 返回 401
-        log("error", `[system] [server] Invalid token in path: ${path}`);
+        log("error", "[system] [server] Invalid token in path");
         return jsonResponse(
           { errorCode: 401, success: false, errorMessage: "Unauthorized" },
           401
@@ -325,7 +237,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
       }
       // 收藏列表是公开只读接口；其他接口仍需严格校验 token
       if (!isFavoriteListRequest) {
-        log("error", `[system] [server] Invalid or missing token in path: ${path}`);
+        log("error", "[system] [server] Invalid or missing token in path");
         return jsonResponse(
           { errorCode: 401, success: false, errorMessage: "Unauthorized" },
           401
@@ -354,7 +266,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
   // 兼容部分客户端将自定义弹幕短地址再次拼接官方完整路径的情况
   // 例如: /danmaku/api/v2/fongmi/danmaku?name=...&episode=...
   if (path.endsWith("/danmaku/api/v2/fongmi/danmaku")) {
-    log("info", `[system] [path fix] Collapsed nested danmaku path: "${path}" -> "/danmaku"`);
+    log("info", "[system] [path fix] Collapsed nested danmaku path");
     path = "/danmaku";
   }
 
@@ -390,8 +302,6 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     return handleInterfaceDetail(interfaceDetailMatch[1], auth);
   }
 
-  log("info", `[system] [server] ${path}`);
-
   // 智能处理API路径前缀，确保最终有一个正确的 /api/v2
   if (path !== "/" && path !== "/danmaku" && path !== "/api/logs" && !path.startsWith('/api/env') 
     && !path.startsWith('/api/deploy') && !path.startsWith('/api/cache')
@@ -401,26 +311,11 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
     && !path.startsWith('/api/debug') && !path.startsWith('/api/title-mapping')
     && !path.startsWith('/api/auto-match-mapping')
     && !path.startsWith('/api/local-danmu')) {
-      log("info", `[system] [path check] Starting path normalization for: "${path}"`);
-      const pathBeforeCleanup = path; // 保存清理前的路径检查是否修改
-
-      // 清理：应对"用户填写/api/v2"+"客户端添加/api/v2"导致的重复前缀
-      path = path.replace(/\/+/g, '/');
       while (path.startsWith('/api/v2/api/v2/')) {
-          log("info", `[system] [path check] Found redundant /api/v2 prefix. Cleaning...`);
-          // 从第二个 /api/v2 的位置开始截取，相当于移除第一个
-          path = path.substring('/api/v2'.length);
-      }
-
-      // 打印日志：只有在发生清理时才显示清理后的路径，否则显示"无需清理"
-      if (path !== pathBeforeCleanup) {
-          log("info", `[system] [path check] Path after cleanup: "${path}"`);
-      } else {
-          log("info", `[system] [path check] Path after cleanup: No cleanup needed.`);
+        path = path.substring('/api/v2'.length);
       }
 
       // 补全：如果路径缺少前缀（例如请求原始路径为 /search/anime 或 /v2/search/anime），则智能补全
-      const pathBeforePrefixCheck = path;
       if (!path.startsWith('/api/v2') && path !== '/' && !path.startsWith('/api/logs') 
         && !path.startsWith('/api/env') && !path.startsWith('/api/cache')
         && !path.startsWith('/api/cookie') && !path.startsWith('/api/config')
@@ -430,28 +325,40 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
         && !path.startsWith('/api/auto-match-mapping')
         && !path.startsWith('/api/local-danmu')) {
           if (path.startsWith('/v2/') || path === '/v2') {
-              log("info", `[system] [path check] Path is missing /api prefix. Adding /api...`);
               path = '/api' + path;
           } else if (path.startsWith('/api/') || path === '/api') {
-              log("info", `[system] [path check] Path is missing /v2 prefix. Adding /v2...`);
               path = '/api/v2' + path.substring(4);
           } else {
-              log("info", `[system] [path check] Path is missing /api/v2 prefix. Adding /api/v2...`);
               path = '/api/v2' + (path.startsWith('/') ? path : '/' + path);
           }
       }
 
-      // 打印日志：只有在发生添加前缀时才显示添加后的路径，否则显示"无需补全"
-      if (path === pathBeforePrefixCheck) {
-          log("info", `[system] [path check] Prefix Check: No prefix addition needed.`);
-      }
-
-      log("info", `[system] [path check] Final normalized path: "${path}"`);
   }
 
   // GET /
   if (path === "/" && method === "GET" && !isFongmiDanmakuRequest(path, method, url)) {
     return handleUI(auth);
+  }
+
+  const route = diagnosticRoute(path, method);
+  const publicFavorite = route === '/api/v2/favorite/list' && !explicitToken;
+  if (route && !publicFavorite) {
+    const trace = currentTrace();
+    if (trace) trace.path = route;
+    const now = new Date();
+    const last = globals.reqRecords.at(-1);
+    globals.todayReqNum = last && new Date(last.timestamp).toDateString() === now.toDateString()
+      ? globals.todayReqNum + 1 : 1;
+    globals.reqRecords.push({
+      requestId: trace?.id ?? null,
+      interface: route,
+      timestamp: now.toISOString(),
+      method,
+      clientIp,
+      statusCode: null,
+    });
+    if (globals.reqRecords.length > globals.MAX_RECORDS) globals.reqRecords.shift();
+    log('info', `[system] [server] ${method} ${route}`);
   }
 
   const needsTitleMapping = isFongmiDanmakuRequest(path, method, url)
@@ -901,14 +808,21 @@ export async function handleRequestWithTrace(req, env, deployPlatform, clientIp,
     try {
       const response = await handleRequest(req, env, deployPlatform, clientIp);
       trace.statusCode = response?.status ?? null;
-      // 列表据此直接区分成败，不必逐条打开详情
-      const record = globals.reqRecords.find(item => item.requestId === trace.id);
-      if (record) record.statusCode = trace.statusCode;
       return response;
+    } catch (error) {
+      trace.statusCode = 500;
+      throw error;
     } finally {
       // 只有写入请求记录的请求才留存详情，两者一一对应
-      retained = globals.reqRecords.some(record => record.requestId === trace.id);
-      finishTrace(trace, retained);
+      const record = globals.reqRecords.find(item => item.requestId === trace.id);
+      retained = Boolean(record);
+      if (retained) {
+        record.statusCode = trace.statusCode;
+        // Compute timing before copying the trace into the diagnostic snapshot.
+        finishTrace(trace, true, item => sanitizeTrace(item, getDiagnosticSecrets()));
+      } else {
+        finishTrace(trace, false);
+      }
       // 异常同样要落盘；边缘/Serverless 可能在响应后冻结 timer，优先注册 waitUntil
       if (retained && SERVERLESS_PLATFORMS.has(deployPlatform)) {
         const pending = flushTracePersistence();

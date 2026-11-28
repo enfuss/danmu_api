@@ -1,3 +1,4 @@
+import { log } from './utils/log-util.js';
 import { createRequire } from 'module';
 import path from 'path';
 import fs from 'fs';
@@ -327,14 +328,11 @@ function createServer() {
       if (forwardedFor) {
         // X-Forwarded-For 可能包含多个IP（代理链），第一个是真实客户端IP
         clientIp = forwardedFor.split(',')[0].trim();
-        console.log(`[server] Using X-Forwarded-For IP: ${clientIp}`);
       } else if (req.headers['x-real-ip']) {
         clientIp = req.headers['x-real-ip'];
-        console.log(`[server] Using X-Real-IP: ${clientIp}`);
       } else {
         // req.connection 在新版 Node 已废弃，改用 req.socket
         clientIp = req.socket.remoteAddress || 'unknown';
-        console.log(`[server] Using direct connection IP: ${clientIp}`);
       }
       
       // 清理IPv6前缀（如果存在）
@@ -403,7 +401,7 @@ function createServer() {
         res.end(JSON.stringify({ success: false, errorMessage: 'Request body is too large' }));
         return;
       }
-      console.error('Server error:', error);
+      log('error', '[system] [server] Request failed:', error.name);
       res.statusCode = 500;
       res.end('Internal Server Error');
     }
@@ -442,7 +440,6 @@ function createProxyServer() {
         }
       }
       const targetUrl = queryObject.url;
-      console.log('[Proxy Server] Target URL:', targetUrl);
       
       const originalUrlObj = new URL(targetUrl);
       let options = {
@@ -491,7 +488,7 @@ function createProxyServer() {
             return;
         }
 
-        console.error('Proxy request error:', err);
+        log('error', '[system] [proxy] Request failed:', err.code || err.name);
         if (!res.headersSent) {
             res.statusCode = 500;
             res.end('Proxy Error: ' + err.message);

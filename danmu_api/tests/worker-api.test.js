@@ -1167,7 +1167,7 @@ test('worker Fongmi 请求统计：带 token 的根地址记录一次请求，�
         assert.strictEqual(Globals.reqRecords.length, expectedCount, `${method} ${path} 应恰好记录一次请求`);
         assert.strictEqual(Globals.todayReqNum, expectedCount, `${method} ${path} 应增加今日请求数`);
         assert.strictEqual(Globals.reqRecords.at(-1).method, method);
-        assert.strictEqual(Globals.reqRecords.at(-1).interface, url);
+        assert.strictEqual(Globals.reqRecords.at(-1).interface, '/');
       }
     }
   } finally {
@@ -1192,6 +1192,28 @@ test('worker 默认 TOKEN：未知首段视为错误 token 返回 401，已知 A
   const withToken = await callWorker('http://localhost/87654321/api/does-not-exist');
   assert.strictEqual(withToken.status, 404, '带正确 token 的未知路径应走到 404');
   assert.strictEqual(withToken.json.message, 'Not found');
+});
+
+test('request history only records authenticated business routes and omits bodies and query values', async () => {
+  const env = { TOKEN: 'history-player', LOG_LEVEL: 'error' };
+  const previous = Globals.reqRecords;
+  Globals.reqRecords = [];
+  try {
+    const request = path => new Request('http://localhost' + path + '?private=unsaved-query', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ irrelevant: 'unsaved-body' }),
+    });
+    assert.equal((await handleRequestWithTrace(request('/api/v2/match'), env, 'vercel', '1.2.3.4')).status, 401);
+    assert.equal(Globals.reqRecords.length, 0);
+    const response = await handleRequestWithTrace(request('/history-player/api/v2/match'), env, 'vercel', '1.2.3.4');
+    const record = Globals.reqRecords.at(-1);
+    assert.equal(record.interface, '/api/v2/match');
+    assert.equal(record.statusCode, response.status);
+    assert.doesNotMatch(JSON.stringify(record), /history-player|unsaved-/);
+    assert.equal(getTraceRecords().find(trace => trace.id === record.requestId).query, '');
+  } finally {
+    Globals.reqRecords = previous;
+  }
 });
 
 test('worker 自定义 TOKEN：缺 token 401，错 token 401，只有 ADMIN_TOKEN 能看到明文敏感值', async () => {

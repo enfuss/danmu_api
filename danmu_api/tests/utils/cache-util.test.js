@@ -291,13 +291,13 @@ test('restoreQueryCache 恢复追踪记录并使新请求不与之重号', async
   Globals.queryCacheInitialized = false;
   clearTraceRecords();
   const serialized = queryCacheKeys.map(key => (
-    key === 'pipelineTraces' ? JSON.stringify([{ id: '88', path: '/restored' }])
+    key === 'pipelineTraces' ? JSON.stringify([{ id: '88', path: '/previous-token/api/v2/search/anime' }])
       : key === 'reqRecords' ? JSON.stringify([{ requestId: '88' }])
         : null
   ));
   await restoreQueryCache('redis', async () => serialized, {}, {});
   assert.strictEqual(getTraceRecords().length, 1);
-  assert.strictEqual(getTraceRecords()[0].path, '/restored');
+  assert.strictEqual(getTraceRecords()[0].path, '/api/v2/search/anime');
 });
 
 test('restoreQueryCache 仅恢复请求记录时新详情不与历史记录重号', async () => {
@@ -321,10 +321,10 @@ test('restoreQueryCache 请求记录按 requestId 去重并保留 null 记录', 
   Globals.queryCacheInitialized = false;
   clearTraceRecords();
   const records = [
-    { requestId: 'dup', interface: '/old' },
-    { requestId: null, interface: '/null-1' },
-    { requestId: 'dup', interface: '/new' },
-    { requestId: null, interface: '/null-2' },
+    { requestId: 'dup', interface: '/api/v2/search/anime' },
+    { requestId: null, interface: '/api/v2/comment' },
+    { requestId: 'dup', interface: '/api/v2/search/episodes' },
+    { requestId: null, interface: '/api/v2/bangumi/1' },
   ];
   const serialized = queryCacheKeys.map(key => (
     key === 'reqRecords' ? JSON.stringify(records) : null
@@ -332,10 +332,10 @@ test('restoreQueryCache 请求记录按 requestId 去重并保留 null 记录', 
 
   await restoreQueryCache('redis', async () => serialized, {}, {});
 
-  assert.deepEqual(Globals.reqRecords, [
-    { requestId: null, interface: '/null-1' },
-    { requestId: 'dup', interface: '/new' },
-    { requestId: null, interface: '/null-2' },
+  assert.deepEqual(Globals.reqRecords.map(({ requestId, interface: route }) => [requestId, route]), [
+    [null, '/api/v2/comment'],
+    ['dup', '/api/v2/search/episodes'],
+    [null, '/api/v2/bangumi/:id'],
   ]);
 });
 

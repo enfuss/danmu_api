@@ -1,9 +1,10 @@
 import { globals } from '../configs/globals.js';
-import { log } from './log-util.js'
+import { getDiagnosticSecrets, log } from './log-util.js'
 import { Anime } from "../models/dandan-model.js";
 import { simpleHash } from "./codec-util.js";
 import { loadFavorites, resolveFavoriteForSearchKeyword, saveFavorites } from "./favorite-util.js";
 import { bumpTraceSequence, getTraceRecords, replaceTraceRecords } from "./pipeline-trace.js";
+import { DIAGNOSTIC_FILE_LIMITS, sanitizeRequestRecord, sanitizeTrace, utf8Size } from './diagnostics-util.js';
 let fs, path;
 let nodeModulesPromise;
 async function loadFileCacheModules() {
@@ -876,7 +877,8 @@ function restoreRequestRecords(list) {
       if (seenIds.has(requestId)) continue;
       seenIds.add(requestId);
     }
-    kept.push(record);
+    if (record.statusCode === 401 || record.statusCode === 403) continue;
+    kept.push(sanitizeRequestRecord(record));
   }
   return kept.reverse();
 }
@@ -909,6 +911,8 @@ export async function restoreQueryCache(backend, read, hashes, restored = {}, is
       if (raw instanceof Error) throw raw;
       if (raw === null) return { key };
       if (typeof raw !== 'string') throw new Error('响应无效');
+      const diagnosticLimit = DIAGNOSTIC_FILE_LIMITS.get(key);
+      if (diagnosticLimit && utf8Size(raw) > diagnosticLimit) throw new Error('诊断快照已超出容量限制');
       const value = JSON.parse(raw);
       const valid = ['animes', 'episodeIds', 'reqRecords', 'pipelineTraces'].includes(key)
         ? Array.isArray(value)
@@ -916,8 +920,35 @@ export async function restoreQueryCache(backend, read, hashes, restored = {}, is
           ? Number.isSafeInteger(value) && value >= 0 && (key !== 'episodeNum' || value < Number.MAX_SAFE_INTEGER)
           : value !== null && typeof value === 'object' && !Array.isArray(value);
       if (!valid) throw new Error('数据类型无效');
-      return { key, value, hash: simpleHash(raw) };
+      let normalized = value;
+      if (key === 'reqRecords') normalized = restoreRequestRecords(value);
+      if (key === 'pipelineTraces') {
+        const secrets = getDiagnosticSecrets();
+        normalized = value.slice(-globals.MAX_RECORDS)
+          .filter(item => item?.id && item.statusCode !== 401 && item.statusCode !== 403)
+          .map(item => sanitizeTrace(item, secrets));
+      }
+      if (diagnosticLimit) {
+        const encoded = JSON.stringify(normalized);
+        if (encoded !== raw) {
+          if (backend === 'file') {
+            // Rewrite sanitized diagnostics on upgrade, even when there is no new traffic.
+            if (!writeCacheToFile(key, encoded, { force: true })) throw new Error('无法更新诊断快照');
+            return { key, value: normalized, hash: simpleHash(encoded) };
+          }
+          (restored.diagnosticBackends ??= new Set()).add(backend);
+        }
+      }
+      return { key, value: normalized, hash: simpleHash(raw) };
     } catch (error) {
+      if (DIAGNOSTIC_FILE_LIMITS.has(key)) {
+        // A transport error is not a malformed entry. Preserve the snapshot when a read failed.
+        if (backend !== 'file' && raw instanceof Error) throw error;
+        log('warn', `[cache] 放弃无效诊断快照 ${key}`);
+        if (backend === 'file') writeCacheToFile(key, key === 'todayReqNum' ? '0' : '[]', { force: true });
+        else (restored.diagnosticBackends ??= new Set()).add(backend);
+        return { key };
+      }
       if (backend !== 'file') throw error;
       // 先保留原文件，备份失败则不允许写回这个后端。
       if (!backupQueryCacheFile(key)) throw new Error(`无法备份损坏缓存 ${key}`);
@@ -987,6 +1018,8 @@ const backedUpCacheFiles = new Set();
 const backupRetryAfter = new Map();
 let cacheFileSequence = 0;
 function backupQueryCacheFile(key) {
+  // Diagnostics are disposable and must not leave unredacted or unbounded backup files.
+  if (DIAGNOSTIC_FILE_LIMITS.has(key)) return true;
   const cacheFilePath = path.join(getDirname(), '..', '..', '.cache', key);
   if (backedUpCacheFiles.has(cacheFilePath) || !fs.existsSync(cacheFilePath)) return true;
   if (Date.now() < (backupRetryAfter.get(cacheFilePath) || 0)) return false;
@@ -1032,6 +1065,10 @@ export function getDirname() {
 export function readCacheFromFile(key) {
   const cacheFilePath = path.join(getDirname(), '..', '..', '.cache', `${key}`);
   try {
+    const limit = DIAGNOSTIC_FILE_LIMITS.get(key);
+    if (limit && fs.statSync(cacheFilePath).size > limit) {
+      throw new Error('诊断快照已超出容量限制');
+    }
     const fileContent = fs.readFileSync(cacheFilePath, 'utf8');
     return JSON.parse(fileContent);
   } catch (error) {
@@ -1045,14 +1082,37 @@ export function writeCacheToFile(key, value, { force = false } = {}) {
   if (globals.localCacheEnabled === false || (!force && !canPersistCacheKey(key, 'file'))) return false;
   const cacheFilePath = path.join(getDirname(), '..', '..', '.cache', `${key}`);
   if (queryCacheKeys.includes(key) && !backupQueryCacheFile(key)) return false;
+  const contents = JSON.stringify(value);
+  const limit = DIAGNOSTIC_FILE_LIMITS.get(key);
+  if (limit && utf8Size(contents) > limit) return false;
   const temporaryPath = `${cacheFilePath}.tmp-${process.pid}-${++cacheFileSequence}`;
   try {
-    fs.writeFileSync(temporaryPath, JSON.stringify(value), { encoding: 'utf8', flag: 'wx' });
+    fs.writeFileSync(temporaryPath, contents, { encoding: 'utf8', flag: 'wx' });
     fs.renameSync(temporaryPath, cacheFilePath);
   } finally {
     if (fs.existsSync(temporaryPath)) fs.unlinkSync(temporaryPath);
   }
   return true;
+}
+
+function removeLegacyDiagnosticBackups() {
+  const directory = path.join(getDirname(), '..', '..', '.cache');
+  for (const name of fs.readdirSync(directory)) {
+    const dot = name.indexOf('.');
+    if (dot < 0 || !DIAGNOSTIC_FILE_LIMITS.has(name.slice(0, dot))) continue;
+    const suffix = name.slice(dot + 1);
+    if (/^bak-\d+-\d+(?:-\d+)?(?:\.tmp)?$/.test(suffix)) {
+      fs.unlinkSync(path.join(directory, name));
+    } else {
+      const temporary = /^tmp-(\d+)-\d+$/.exec(suffix);
+      if (!temporary || !Number.isSafeInteger(Number(temporary[1]))) continue;
+      try {
+        process.kill(Number(temporary[1]), 0);
+      } catch (error) {
+        if (error.code === 'ESRCH') fs.unlinkSync(path.join(directory, name));
+      }
+    }
+  }
 }
 
 // 从本地获取缓存
@@ -1061,6 +1121,9 @@ export async function getLocalCaches(restored = {}) {
   let success = true;
   try {
     await loadFileCacheModules();
+    if (!globals.localCacheInitialized && fs.existsSync(path.join(getDirname(), '..', '..', '.cache'))) {
+      removeLegacyDiagnosticBackups();
+    }
     await restoreQueryCache('file', keys => keys.map(key => {
       try {
         const raw = readCacheFromFile(key);

@@ -249,7 +249,7 @@ test('handleForwardTrace logBatch：逐条落库、level 白名单归一化、�
     handler: 'h',
     eventType: 'logBatch',
     logs: [
-      { level: 'warn', message: 'a', timestamp: 'T1' },
+      { level: 'warn', message: 'a', timestamp: '2026-01-01T00:00:00Z' },
       { level: 'debug', message: 'b' },
       { message: 'c' },
     ],
@@ -257,7 +257,7 @@ test('handleForwardTrace logBatch：逐条落库、level 白名单归一化、�
   assert.strictEqual(res.status, 202);
   assert.deepStrictEqual(await res.json(), { success: true, logCount: 3 });
   assert.strictEqual(globals.logBuffer.length, 3);
-  assert.deepStrictEqual(globals.logBuffer[0], { timestamp: 'T1', level: 'warn', message: '[ForwardRemote][h] a' });
+  assert.deepStrictEqual(globals.logBuffer[0], { timestamp: '2026-01-01T00:00:00Z', level: 'warn', message: '[ForwardRemote][h] a' });
   assert.strictEqual(globals.logBuffer[1].level, 'info', '非白名单 level 归一化为 info');
   assert.match(globals.logBuffer[1].timestamp, ISO_TIMESTAMP);
   assert.deepStrictEqual(globals.logBuffer[2], {

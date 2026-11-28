@@ -131,21 +131,21 @@ test('log 拼接参数：对象序列化为 JSON、null 变字符串 "null"、�
     try {
         const captured = captureConsole(['info'], () => log('info', 'a', 42, true, null, { k: 1 }, [1, 2]));
         assert.equal(globals.logBuffer[0].message, 'a 42 true null {"k":1} [1,2]');
-        assert.deepEqual(captured[0][1], ['a', 42, true, 'null', '{"k":1}', '[1,2]']);
+        assert.deepEqual(captured[0][1], ['a 42 true null {"k":1} [1,2]']);
     } finally {
         restore();
     }
 });
 
-test('log 依赖 originalEnvVars/accessedEnvVars 的等长星号掩码做敏感信息脱敏', () => {
+test('log 按敏感配置定义做脱敏', () => {
     const restore = setupLogState({ logLevel: 'info' });
     try {
         globals.originalEnvVars = { TOKEN: 's3cr3t', PLAIN: 'plain-text', SHORT: 'abc', EMPTY: '', NONSTR: 7 };
         globals.accessedEnvVars = { TOKEN: '******', PLAIN: 'plain-text', SHORT: '**', EMPTY: '', NONSTR: 7 };
 
         const captured = captureConsole(['info'], () => log('info', 'token=s3cr3t', { url: 's3cr3t' }));
-        assert.equal(globals.logBuffer[0].message, 'token=****** {"url":"******"}');
-        assert.deepEqual(captured[0][1], ['token=******', '{"url":"******"}']);
+        assert.equal(globals.logBuffer[0].message, 'token=*** {"url":"***"}');
+        assert.deepEqual(captured[0][1], ['token=*** {"url":"***"}']);
 
         // PLAIN 访问值等于原值（非加密变量）、SHORT 掩码长度与原值不符、EMPTY/NONSTR 不满足条件：均不脱敏
         const captured2 = captureConsole(['info'], () => log('info', 'plain-text abc 7'));
@@ -159,11 +159,11 @@ test('log 依赖 originalEnvVars/accessedEnvVars 的等长星号掩码做敏感�
 test('log 脱敏时原值中的正则元字符按字面量匹配，不误伤相似文本', () => {
     const restore = setupLogState({ logLevel: 'info' });
     try {
-        globals.originalEnvVars = { SPECIAL: 'a.b*c' };
-        globals.accessedEnvVars = { SPECIAL: '*****' };
+        globals.originalEnvVars = { ADMIN_TOKEN: 'a.b*c' };
+        globals.accessedEnvVars = { ADMIN_TOKEN: '*****' };
         captureConsole(['info'], () => log('info', 'x a.b*c y axbxc'));
         // 若未对元字符转义，正则 a.b*c 也会命中 axbxc
-        assert.equal(globals.logBuffer[0].message, 'x ***** y axbxc');
+        assert.equal(globals.logBuffer[0].message, 'x *** y axbxc');
     } finally {
         restore();
     }
@@ -176,6 +176,19 @@ test('logBuffer 超过 MAX_LOGS 时从头部丢弃最旧记录', () => {
             for (let i = 0; i < 5; i++) log('info', `n${i}`);
         });
         assert.deepEqual(globals.logBuffer.map(entry => entry.message), ['n2', 'n3', 'n4']);
+    } finally {
+        restore();
+    }
+});
+
+test('单条控制台和内存日志共用 UTF-8 字节上限', () => {
+    const restore = setupLogState({ logLevel: 'info' });
+    try {
+        const captured = captureConsole(['info'], () => log('info', '幕'.repeat(10_000)));
+        const [{ message }] = globals.logBuffer;
+        assert.ok(Buffer.byteLength(message) <= 8 * 1024);
+        assert.equal(captured[0][1][0], message);
+        assert.doesNotMatch(message, /\uFFFD/);
     } finally {
         restore();
     }

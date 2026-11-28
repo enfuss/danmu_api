@@ -1,5 +1,6 @@
 import { jsonResponse } from '../utils/http-util.js';
-import { globals } from '../configs/globals.js';
+import { appendDiagnosticLog } from '../utils/log-util.js';
+import { stringifyDiagnosticValue } from '../utils/diagnostics-util.js';
 
 export const FORWARD_TRACE_LIMITS = Object.freeze({
   maxPayloadBytes: 64 * 1024,
@@ -12,17 +13,7 @@ function payloadByteLength(text) {
 function appendForwardRemoteLog(handler, level, message, timestamp = new Date().toISOString()) {
   const normalizedLevel = ['info', 'warn', 'error'].includes(level) ? level : 'info';
   const formattedMessage = `[ForwardRemote][${handler}] ${String(message || '')}`;
-  globals.logBuffer.push({ timestamp, level: normalizedLevel, message: formattedMessage });
-  if (globals.logBuffer.length > globals.MAX_LOGS) globals.logBuffer.shift();
-  console[normalizedLevel](formattedMessage);
-}
-
-function formatTraceValue(value) {
-  try {
-    return JSON.stringify(value ?? null);
-  } catch (_) {
-    return '"[unserializable]"';
-  }
+  appendDiagnosticLog(normalizedLevel, formattedMessage, timestamp);
 }
 
 function appendForwardTraceEvent(payload, handler) {
@@ -43,14 +34,14 @@ function appendForwardTraceEvent(payload, handler) {
   }
 
   if (eventType === 'handlerStart') {
-    appendForwardRemoteLog(handler, 'info', `START params=${formatTraceValue(payload.params || {})}`, payload.timestamp);
+    appendForwardRemoteLog(handler, 'info', `START params=${stringifyDiagnosticValue(payload.params || {})}`, payload.timestamp);
     return 1;
   }
 
   const level = payload.status === 'error' ? 'error' : 'info';
   const detail = payload.status === 'error'
-    ? `error=${formatTraceValue(payload.error)}`
-    : `result=${formatTraceValue(payload.result)}`;
+    ? `error=${stringifyDiagnosticValue(payload.error ?? null)}`
+    : `result=${stringifyDiagnosticValue(payload.result ?? null)}`;
   appendForwardRemoteLog(
     handler,
     level,

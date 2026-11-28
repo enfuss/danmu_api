@@ -53,7 +53,7 @@ test('handleRequestWithTrace 记录不含凭据的路径并关联请求记录', 
   assert.equal(detail.clientIp, '9.9.9.9');
   assert.equal(detail.path, '/api/v2/search/anime');
   assert.equal(detail.path.includes('secret-tok'), false, '路径不得包含凭据');
-  assert.equal(detail.query, '?keyword=%E5%89%A7%E5%90%8D', '查询串应保留以便还原完整请求');
+  assert.equal(detail.query, '', '不应保留原始查询串');
   assert.equal(detail.totalMs >= 0, true);
   assert.equal(detail.handlerMs, detail.totalMs - detail.prepareMs);
   assert.equal(detail.statusCode, 200, '追踪记录应保留响应状态码');
@@ -87,7 +87,7 @@ test('恢复历史 trace 后新请求不会复用旧 id 的详情', async () => 
     const record = globals.reqRecords.at(-1);
     assert.notEqual(record.requestId, '1');
     assert.equal(getInterfaceDetail('1').path, '/restored');
-    assert.equal(getInterfaceDetail(record.requestId).path, '/api/v2/comment/999');
+    assert.equal(getInterfaceDetail(record.requestId).path, '/api/v2/comment/:id');
   } finally {
     replaceTraceRecords(previousTraces);
     globals.reqRecords = previousRecords;
@@ -182,7 +182,7 @@ test('handleRequestWithTrace 无 waitUntil 时异常前完成持久化', async (
   }
 });
 
-test('handleRequestWithTrace 只对查询串中的凭据参数做掩码', async () => {
+test('handleRequestWithTrace 不保留原始查询串或嵌套 URL 参数', async () => {
   const nestedUrl = encodeURIComponent('https://nested.example/v?token=inner-secret&episode=4');
   const request = new Request(
     `http://localhost/api/v2/search/anime?keyword=x&token=secret&api_key=k&sign=sig&season=2&url=${nestedUrl}`,
@@ -195,13 +195,7 @@ test('handleRequestWithTrace 只对查询串中的凭据参数做掩码', async 
   assert.equal(response.status, 200);
   const record = globals.reqRecords[globals.reqRecords.length - 1];
   const detail = getInterfaceDetail(record.requestId);
-  assert.ok(detail.query.includes('keyword=x'), 'keyword 不应被当作凭据参数');
-  assert.ok(detail.query.includes('season=2'), '普通参数应保留');
-  assert.equal(detail.query.includes('secret'), false, 'token 取值不得出现');
-  assert.ok(detail.query.includes('token=***'), '凭据参数替换为掩码');
-  assert.ok(detail.query.includes('api_key=***'), '含 key 的参数替换为掩码');
-  assert.ok(detail.query.includes('sign=***'), '签名参数替换为掩码');
-  const decodedQuery = decodeURIComponent(detail.query);
-  assert.ok(decodedQuery.includes('episode=4'), '嵌套 URL 的非凭据参数应保留');
-  assert.equal(decodedQuery.includes('inner-secret'), false, '嵌套 URL 中的令牌不得出现');
+  assert.equal(detail.query, '');
+  assert.doesNotMatch(JSON.stringify(record), /keyword=|inner-secret|api_key|sign=/);
+  assert.doesNotMatch(JSON.stringify(detail), /inner-secret|api_key=k|sign=sig/);
 });

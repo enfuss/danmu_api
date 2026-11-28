@@ -1,5 +1,6 @@
 // 请求级追踪：记录每个请求的阶段耗时、实际读到的配置项与接口处理流水的输入/输出
 // 异步上下文由服务端入口注入，浏览器端插件等无 Node 异步上下文的运行环境不启用追踪
+import { capTrace } from './diagnostics-util.js';
 
 // 追踪记录保留条数，与 globals.MAX_RECORDS 保持一致，使请求记录与详情一一对应
 export const MAX_PIPELINE_RECORDS = 100;
@@ -373,7 +374,7 @@ export function createTrace(method, path, clientIp) {
 }
 
 // 结束并留存一条追踪记录；重复调用只生效首次，保持记录列表与落盘钩子的幂等
-export function finishTrace(trace, retain = true) {
+export function finishTrace(trace, retain = true, snapshot = capTrace) {
   if (!trace || trace.finished) return;
   trace.finished = true;
   activeTraces.delete(trace);
@@ -383,7 +384,7 @@ export function finishTrace(trace, retain = true) {
   // 准备段为请求解析与鉴权，其余耗时归接口处理
   trace.handlerMs = Math.max(0, trace.totalMs - trace.prepareMs);
   // 只保留本次请求实际读取到的配置；未读取项由详情接口按配置目录补齐
-  records.push(trace);
+  records.push(snapshot(trace));
   trimRecords();
   // 详情与请求记录同批落盘：查询缓存写入不覆盖弹幕等不触发缓存写入的请求
   if (tracePersistHook) tracePersistHook();
@@ -666,7 +667,7 @@ export function replaceTraceRecords(list) {
     seen.add(id);
     unique.push(item);
   }
-  records = unique.reverse().slice(-MAX_PIPELINE_RECORDS);
+  records = unique.slice(0, MAX_PIPELINE_RECORDS).reverse().map(capTrace);
 
   for (const item of records) bumpTraceSequence(item.id);
 

@@ -48,7 +48,7 @@ test('local source configuration and search', async t => {
   await t.test('SOURCE_ORDER retains local and exposes it to the settings UI', async () => {
     resetState('local,douban');
     assert.deepEqual(Globals.envs.sourceOrderArr, ['local', 'douban']);
-    const config = await handleConfig().json();
+    const config = await handleConfig({ isAdmin: true }).json();
     assert.ok(config.envVarConfig.SOURCE_ORDER.options.includes('local'));
     assert.ok(config.categorizedEnvVars.source.find(item => item.key === 'SOURCE_ORDER').options.includes('local'));
   });

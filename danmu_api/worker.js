@@ -360,7 +360,7 @@ async function handleRequest(req, env, deployPlatform, clientIp) {
 
   // GET /api/config - 获取配置信息 (需要 token)
   if (path === "/api/config" && method === "GET") {
-    return handleConfig(auth); // 有权限
+    return handleConfig(explicitToken ? auth : undefined);
   }
 
   const isLocalDanmuUpload = (path === '/api/local-danmu/upload' || path === '/api/v2/local-danmu/upload') && method === 'POST';

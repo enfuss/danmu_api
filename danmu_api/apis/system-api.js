@@ -1,3 +1,4 @@
+import { Envs } from '../configs/envs.js';
 import { Globals, globals } from "../configs/globals.js";
 import { getEpisodeIdFloor, queryCacheKeys } from "../utils/cache-util.js";
 import { jsonResponse } from "../utils/http-util.js";
@@ -38,71 +39,56 @@ export function handleUI({ isAdmin = false, token = '' } = {}) {
 }
 
 export function handleConfig({ isAdmin = false, isUser = false } = {}) {
-  // 获取环境变量配置
-  const envVarConfig = globals.envVarConfig;
-  
-  // 分类环境变量
-  const categorizedVars = {
-    api: [],
-    source: [],
-    match: [],
-    danmu: [],
-    cache: [],
-    system: []
-  };
-  
-  // 获取所有环境变量 - 这是用于配置预览的
+  const authenticated = isAdmin || isUser;
+  const envVarConfig = authenticated ? globals.envVarConfig : {};
+  const isSensitive = key => envVarConfig[key]?.sensitive === true || Envs.sensitiveKeys.has(key);
+  const redact = value => value == null || value === '' ? '' : '********';
   const previewEnvVars = {
-    ...globals.accessedEnvVars,
-    localCacheValid: globals.localCacheValid,
     redisValid: globals.redisValid,
-    localRedisValid: globals.localRedisValid,
-    aiValid: globals.aiValid,
-    deployPlatform: globals.deployPlatform
+    deployPlatform: globals.deployPlatform,
   };
-  
-  // 将环境变量按分类组织 - 使用原始环境变量进行分类，但保持预览格式
-  Object.keys(previewEnvVars).forEach(key => {
-    const varConfig = envVarConfig[key] || { category: 'system', type: 'text', description: '未分类配置项' };
-    const category = varConfig.category || 'system';
-    
-    categorizedVars[category].push({
-      key: key,
-      value: previewEnvVars[key].value || previewEnvVars[key], // 如果是新格式则取value字段，否则直接使用原值
-      type: previewEnvVars[key].type || varConfig.type || 'text', // 如果是新格式则取type字段，否则使用配置中的type或默认text
-      description: varConfig.description || '无描述',
-      options: previewEnvVars[key].options || varConfig.options // 如果是新格式则取options字段
+  const originalEnvVars = { UI_THEME: resolveUiTheme(globals.uiTheme) };
+  const categorizedVars = { api: [], source: [], match: [], danmu: [], cache: [], system: [] };
+
+  if (authenticated) {
+    for (const [key, value] of Object.entries(globals.accessedEnvVars)) {
+      previewEnvVars[key] = isSensitive(key) ? redact(value) : value;
+    }
+    Object.assign(previewEnvVars, {
+      localCacheValid: globals.localCacheValid,
+      localRedisValid: globals.localRedisValid,
+      aiValid: globals.aiValid,
     });
-  });
-  
-  // 检查是否配置了ADMIN_TOKEN
-  const adminToken = globals.adminToken || '';
-  const hasAdminToken = adminToken.trim() !== '';
-  
-  // 准备原始环境变量，无权限时也需要脱敏
-  let originalEnvVars = { ...globals.originalEnvVars };
-  if (!isAdmin) {
-    Object.keys(originalEnvVars).forEach(key => {
-      if (!isUser || key !== "TOKEN") {
-        if (key in previewEnvVars && /^\*+$/.test(previewEnvVars[key])) {
-          originalEnvVars[key] = previewEnvVars[key];
-        }
-      }
-    });
+    for (const [key, value] of Object.entries(globals.originalEnvVars)) {
+      originalEnvVars[key] = !isAdmin && key !== 'TOKEN' && isSensitive(key) ? redact(value) : value;
+    }
+    for (const [key, value] of Object.entries(previewEnvVars)) {
+      const meta = envVarConfig[key];
+      categorizedVars[meta?.category || 'system'].push({
+        key,
+        value,
+        type: meta?.type || 'text',
+        description: meta?.description || '未分类配置项',
+        options: meta?.options,
+      });
+    }
   }
-  
-  return jsonResponse({
+
+  const response = jsonResponse({
     message: "Welcome to the LogVar Danmu API server",
     version: globals.VERSION,
-    envs: previewEnvVars, // 配置预览使用
+    envs: previewEnvVars,
     categorizedEnvVars: categorizedVars,
-    envVarConfig: envVarConfig,
-    originalEnvVars: originalEnvVars, // 系统设置使用原始环境变量（已脱敏）
-    hasAdminToken: hasAdminToken, // 添加admin token配置状态
+    envVarConfig,
+    originalEnvVars,
+    usesDefaultToken: globals.token === '87654321',
+    hasAdminToken: authenticated && Boolean(globals.adminToken?.trim()),
     repository: "https://github.com/huangxd-/danmu_api.git",
     description: "一个人人都能部署的基于 js 的弹幕 API 服务器，支持爱优腾芒哔咪人韩巴狐乐西埋帆红弹幕直接获取，兼容弹弹play的搜索、详情查询和弹幕获取接口规范，并提供日志记录，支持vercel/netlify/edgeone/cloudflare/docker/hf等部署方式，不用提前下载弹幕，没有nas或小鸡也能一键部署。",
     notice: "本项目仅为个人学习爱好开发，代码开源。如有任何侵权行为，请联系本人删除。有问题提issue或私信机器人都ok，TG MSG ROBOT: [https://t.me/ddjdd_bot]; 推荐加互助群咨询，TG GROUP: [https://t.me/logvar_danmu_group]; 关注频道获取最新更新内容，TG CHANNEL: [https://t.me/logvar_danmu_channel]。"
   });
+  response.headers.set('Cache-Control', 'no-store');
+  return response;
 }
 
 /**

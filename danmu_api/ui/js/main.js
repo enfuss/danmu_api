@@ -181,7 +181,7 @@ function loadEnvVariables() {
             currentAdminToken = config.originalEnvVars?.ADMIN_TOKEN || '';
             updateLocalDanmuPermission(config);
 
-            originalToken = config.originalEnvVars?.TOKEN || '';
+            originalToken = config.originalEnvVars?.TOKEN || (config.usesDefaultToken ? '87654321' : '');
             
             // 使用从API获取的原始环境变量，用于系统设置
             const originalEnvVars = config.originalEnvVars || {};
@@ -260,7 +260,7 @@ function updateApiEndpoint() {
       // 获取当前页面的协议、主机和端口
       const protocol = window.location.protocol;
       const host = window.location.host;
-      const token = config.originalEnvVars?.TOKEN || '87654321'; // 默认token值
+      const token = config.originalEnvVars?.TOKEN || (config.usesDefaultToken ? '87654321' : '');
       const adminToken = config.originalEnvVars?.ADMIN_TOKEN;
 
       // 获取URL路径并提取token

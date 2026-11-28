@@ -1186,7 +1186,8 @@ test('worker 默认 TOKEN：未知首段视为错误 token 返回 401，已知 A
   const limited = await callWorker('http://localhost/api/config');
   assert.strictEqual(limited.status, 200);
   assert.strictEqual(limited.json.message, 'Welcome to the LogVar Danmu API server');
-  assert.match(limited.json.envs.TOKEN, /^\*+$/, '无权限时 token 以掩码返回');
+  assert.equal(limited.json.envs.TOKEN, undefined, '公开配置不列出令牌字段');
+  assert.equal(limited.json.usesDefaultToken, true);
 
   const withToken = await callWorker('http://localhost/87654321/api/does-not-exist');
   assert.strictEqual(withToken.status, 404, '带正确 token 的未知路径应走到 404');
@@ -1194,11 +1195,19 @@ test('worker 默认 TOKEN：未知首段视为错误 token 返回 401，已知 A
 });
 
 test('worker 自定义 TOKEN：缺 token 401，错 token 401，只有 ADMIN_TOKEN 能看到明文敏感值', async () => {
-  const env = { TOKEN: 'user-token-1', ADMIN_TOKEN: 'admin-tok', UPSTASH_REDIS_REST_TOKEN: 'up-secret' };
+  const env = {
+    TOKEN: 'user-token-1', ADMIN_TOKEN: 'admin-tok', UPSTASH_REDIS_REST_TOKEN: 'up-secret',
+    OTHER_SERVER: 'https://private-source.example/tenant', DANMU_PUSH_URL: 'https://private-push.example/tenant',
+    VOD_SERVERS: 'custom@https://private-vod.example/tenant',
+  };
 
   const noToken = await callWorker('http://localhost/api/config', { env });
   assert.strictEqual(noToken.status, 200, '/api/config 允许无 token 但只能拿到受限视图');
-  assert.match(noToken.json.originalEnvVars.UPSTASH_REDIS_REST_TOKEN, /^\*+$/, '用户视图脱敏');
+  assert.deepEqual(Object.keys(noToken.json.originalEnvVars), ['UI_THEME']);
+  assert.deepEqual(Object.keys(noToken.json.envVarConfig), []);
+  assert.equal(noToken.json.usesDefaultToken, false);
+  assert.equal(noToken.response.headers.get('cache-control'), 'no-store');
+  assert.doesNotMatch(noToken.text, /private-|up-secret|user-token-1|admin-tok/);
 
   const wrongToken = await callWorker('http://localhost/wrong-token/api/config', { env });
   assert.strictEqual(wrongToken.status, 401);
@@ -1206,7 +1215,12 @@ test('worker 自定义 TOKEN：缺 token 401，错 token 401，只有 ADMIN_TOKE
 
   const userToken = await callWorker('http://localhost/user-token-1/api/config', { env });
   assert.strictEqual(userToken.status, 200);
-  assert.match(userToken.json.originalEnvVars.UPSTASH_REDIS_REST_TOKEN, /^\*+$/, '普通 token 仍脱敏');
+  assert.equal(userToken.json.originalEnvVars.TOKEN, env.TOKEN);
+  for (const key of ['OTHER_SERVER', 'DANMU_PUSH_URL', 'VOD_SERVERS', 'UPSTASH_REDIS_REST_TOKEN']) {
+    assert.match(userToken.json.originalEnvVars[key], /^\*+$/);
+    assert.match(userToken.json.envs[key], /^\*+$/);
+  }
+  assert.doesNotMatch(userToken.text, /private-|up-secret|admin-tok/);
 
   const adminToken = await callWorker('http://localhost/admin-tok/api/config', { env });
   assert.strictEqual(adminToken.status, 200);

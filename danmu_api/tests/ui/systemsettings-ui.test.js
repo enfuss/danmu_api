@@ -98,7 +98,7 @@ test('ASS configuration is registered in docs, example env and existing preview 
     }
   }
   Globals.init({ LOG_LEVEL: 'error' });
-  const config = await handleConfig().json();
+  const config = await handleConfig({ isUser: true }).json();
   assert.equal(config.envVarConfig.ASS_FONT_NAME.type, 'combo');
   assert.deepEqual(config.envVarConfig.ASS_FONT_NAME.options, Envs.ASS_FONT_PRESETS);
   assert.equal(config.envVarConfig.ASS_BOLD.type, 'boolean');

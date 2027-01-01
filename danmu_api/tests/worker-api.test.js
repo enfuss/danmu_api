@@ -62,7 +62,7 @@ test('ASS endpoints render cached data with current env settings and preserve se
   context.after(resetSearchState);
   let fetches = 0;
   context.mock.method(IqiyiSource.prototype, 'getComments', async (url, platform, segmentFlag) => {
-    if (segmentFlag) return { type: 'qiyi', segmentList: [{ type: 'qiyi', segment_start: 0, segment_end: 60, url: 'https://example.test/ass-segment' }] };
+    if (segmentFlag) return { type: 'qiyi', segmentList: [{ type: 'qiyi', segment_start: 0, segment_end: 60, url: 'https://cmts.iqiyi.com/bullet/00/01/1_300_1.z' }] };
     fetches += 1;
     return [{ p: '10,1,16711680,iqiyi', m: 'ASS 接口' }];
   });

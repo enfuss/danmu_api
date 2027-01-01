@@ -34,7 +34,7 @@ const DIRECT_SEGMENT_HOSTS = new Map([
   ['migu', 'webapi.miguvideo.com'],
   ['sohu', 'api.danmu.tv.sohu.com'],
   ['leshi', 'hd-my.le.com'],
-  ['xigua', 'ib.snssdk.com'],
+  ['xigua', ['ib.snssdk.com', 'api.ixigua.com', 'api3-normal-c-hl.ixigua.com']],
 ]);
 
 export function segmentDestinationValidator(type) {
@@ -45,10 +45,11 @@ export function segmentDestinationValidator(type) {
         .some(domain => isHostWithin(url.hostname, domain));
     };
   }
-  const hostname = DIRECT_SEGMENT_HOSTS.get(type);
-  if (!hostname) return null;
+  const allowed = DIRECT_SEGMENT_HOSTS.get(type);
+  if (!allowed) return null;
+  const hosts = Array.isArray(allowed) ? allowed : [allowed];
   return value => {
     const url = parseHttpDestination(value);
-    return url?.protocol === 'https:' && url.hostname === hostname;
+    return url?.protocol === 'https:' && hosts.includes(url.hostname);
   };
 }

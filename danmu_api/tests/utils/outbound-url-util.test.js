@@ -14,6 +14,10 @@ test('segment destination policies recognize platform endpoints and reject unrel
   assert.equal(validate('https://cmts.iqiyi.com/bullet/example'), false);
   assert.equal(validate('https://dm.video.qq.com:8443/segment'), false);
   assert.equal(segmentDestinationValidator('imgo')('https://galaxy.bz.mgtv.com/rdbarrage'), true);
+  const xigua = segmentDestinationValidator('xigua');
+  assert.equal(xigua('https://api.ixigua.com/vapp/danmaku/list/v1/'), true);
+  assert.equal(xigua('https://api3-normal-c-hl.ixigua.com/vapp/danmaku/list/v1/'), true);
+  assert.equal(xigua('https://api.ixigua.com.example.test/'), false);
   assert.equal(segmentDestinationValidator('local'), null);
 });
 

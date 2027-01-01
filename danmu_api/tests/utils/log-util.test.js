@@ -178,7 +178,7 @@ test('log 中的 http(s) 链接在写入 logBuffer 前遮蔽凭据查询参数',
     try {
         captureConsole(['info'], () => log('info', 'fetch: https://api.example.com/v2/search?token=secret123&kw=test'));
         const message = globals.logBuffer[0].message;
-        assert.equal(message, 'fetch: https://api.example.com/v2/search?token=***&kw=test');
+        assert.equal(message, 'fetch: https://api.example.com/v2/search');
         assert.ok(!message.includes('secret123'), '凭据参数值不应出现在日志中');
     } finally {
         restore();
@@ -197,13 +197,13 @@ test('log 中缺 // 的 scheme 写法链接同样遮蔽凭据查询参数', () =
     }
 });
 
-test('log 中非凭据参数、无查询串链接与普通文本保持原样', () => {
+test('日志移除查询串并保留无查询串链接和普通文本', () => {
     const restore = setupLogState({ logLevel: 'info' });
     try {
         captureConsole(['info'], () => log('info',
             'url https://plain.example.com/a/b?kw=test 分隔 https://nq.example.com/x 结束纯文本'));
         assert.equal(globals.logBuffer[0].message,
-            'url https://plain.example.com/a/b?kw=test 分隔 https://nq.example.com/x 结束纯文本');
+            'url https://plain.example.com/a/b 分隔 https://nq.example.com/x 结束纯文本');
     } finally {
         restore();
     }

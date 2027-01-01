@@ -29,6 +29,11 @@ export { AsyncLocalStorage };
 export const sourceLogContext = new AsyncLocalStorage();
 export const httpFailureContext = new AsyncLocalStorage();
 export const httpCacheContext = new AsyncLocalStorage();
+const destinationPolicy = new AsyncLocalStorage();
+
+export function runWithHttpDestinationPolicy(policy, fn) {
+  return destinationPolicy.run(policy, fn);
+}
 
 function recordHttpFailure(error) {
   const state = httpFailureContext.getStore();
@@ -262,9 +267,11 @@ function cloneData(data) {
 // 与原 httpGet/httpPost/httpRequestMethod 共用的执行核：
 // 重试、validStatusCodes、base64Data、zlibMode、encoding 降级、请求内复用缓存。
 async function executeRequest(method, url, body, options = {}) {
+  const policy = destinationPolicy.getStore();
+  if (policy && !policy.validate(url)) throw new Error('Invalid segment destination');
   const isGet = method === 'GET';
   const requestHttpCache = isGet ? httpCacheContext.getStore() : null;
-  const bypassCache = options.bypassCache === true;
+  const bypassCache = Boolean(policy) || options.bypassCache === true;
   if (requestHttpCache && !bypassCache && requestHttpCache.has(url)) {
     const cached = requestHttpCache.get(url);
     return { data: cloneData(cached.data), status: cached.status, headers: { ...cached.headers } };
@@ -275,7 +282,7 @@ async function executeRequest(method, url, body, options = {}) {
     ? (parseInt(options.retries || '0', 10) || 0)
     : 0;
   const validStatusCodes = Array.isArray(options.validStatusCodes) ? options.validStatusCodes : [];
-  const allowRedirects = options.allow_redirects !== false;
+  const allowRedirects = !policy && options.allow_redirects !== false;
   const binary = Boolean(options.base64Data || options.zlibMode || options.binary);
   let lastError;
 

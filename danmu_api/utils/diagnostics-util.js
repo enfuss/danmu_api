@@ -49,7 +49,7 @@ export function diagnosticRoute(path, method) {
 }
 
 export function diagnosticIp(value) {
-  const ip = String(value ?? '');
+  const ip = String(value ?? '').replace(/^([\da-f:.]*:[\da-f:.]+)%[\w.-]+$/i, '$1');
   return /^(?:\d{1,3}\.){3}\d{1,3}$/.test(ip) || (ip.includes(':') && /^[\da-f:.]{2,45}$/i.test(ip))
     ? ip : 'unknown';
 }

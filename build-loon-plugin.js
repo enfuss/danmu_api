@@ -37,6 +37,10 @@ const liteProcessContent = fs.readFileSync('forward/dan-any-process-fwd.js', 'ut
 // 构建期模块替换：key 为仓库相对路径，value 为文件路径或内联源码
 const replacements = {
   'danmu_api/utils/http-util.js': 'loon/http-util.js',
+  // Loon 使用宿主 HTTP 客户端，分片目标由 loon/http-util.js 校验。
+  'danmu_api/utils/public-segment-transport.js': {
+    contents: 'export function publicSegmentAgent() { throw new Error("Node agent unavailable in Loon"); }',
+  },
   'danmu_api/utils/redis-util.js': 'loon/redis-util.js',
   'danmu_api/utils/local-redis-util.js': 'loon/redis-util.js',
   'danmu_api/utils/comment-cache-store.js': 'loon/comment-cache-store.js',

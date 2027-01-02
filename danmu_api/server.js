@@ -449,7 +449,8 @@ async function startServer() {
   const mainPort = Number.isNaN(configuredMainPort) ? 9321 : configuredMainPort;
   mainServer = createServer();
   const mainBinding = await listenOnAllInterfaces(mainServer, mainPort, {
-    serviceName: 'main server'
+    serviceName: 'main server',
+    host: process.env.DANMU_API_HOST
   });
   console.log(`Server running on http://${formatHostForUrl(mainBinding.address)}:${mainBinding.port}`);
   if (detectNodeDeployPlatform() === 'node') {

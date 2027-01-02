@@ -57,6 +57,11 @@ export async function listenOnAllInterfaces(server, port, options = {}) {
   const logger = options.logger || console;
   const serviceName = options.serviceName || 'server';
 
+  if (options.host) {
+    const address = await listenOnce(server, { port, host: options.host });
+    return createBinding(address, options.host, port, false);
+  }
+
   try {
     const address = await listenOnce(server, {
       port,

@@ -706,6 +706,8 @@ async function httpPostBody(url, body, options = {}) {
   // 从 options 中获取重试次数，默认为 0
   const maxRetries = parseInt(options.retries || '0', 10) || 0;
   const validStatusCodes = Array.isArray(options.validStatusCodes) ? options.validStatusCodes : [];
+  // 含凭据的请求不记录原始 URL、响应体或底层网络错误。
+  const logUrl = options.sensitive ? '[redacted]' : url;
   let lastError;
 
   // 执行请求，包含重试逻辑
@@ -713,7 +715,7 @@ async function httpPostBody(url, body, options = {}) {
     const currentSource = sourceLogContext.getStore() || "system";
 
     if (attempt > 0) {
-      log("info", `[${currentSource}] [请求模拟] 第 ${attempt} 次重试: ${url}`);
+      log("info", `[${currentSource}] [请求模拟] 第 ${attempt} 次重试: ${logUrl}`);
       // 针对网络层物理阻断（如 ETIMEDOUT, ECONNRESET, AbortError）取消长退避，实现快速重试
       // 常规服务端报错（如 502, 429）保持指数退避逻辑
       if (lastError && (lastError.cause?.code === 'ETIMEDOUT' || lastError.cause?.code === 'ECONNRESET' || lastError.name === 'AbortError')) {
@@ -722,7 +724,7 @@ async function httpPostBody(url, body, options = {}) {
         await new Promise(resolve => setTimeout(resolve, Math.min(1000 * Math.pow(2, attempt - 1), 5000)));
       }
     } else {
-      log("info", `[${currentSource}] [请求模拟] HTTP POST: ${url}`);
+      log("info", `[${currentSource}] [请求模拟] HTTP POST: ${logUrl}`);
     }
 
     // 设置超时时间（默认5秒）
@@ -736,6 +738,7 @@ async function httpPostBody(url, body, options = {}) {
     // 处理请求头、body 和其他参数
     const { headers = {}, params, allow_redirects = true } = options;
 
+    let responseStatus;
     try {
       // 公网目标统一校验并固定连接（含 DNS/IP，覆盖 POST 重定向与 307/308 body 保留）；禁止重定向时仍校验首个目标；内网/自建服务地址保持原行为
       const publicTarget = isPublicHttpUrl(url);
@@ -755,6 +758,7 @@ async function httpPostBody(url, body, options = {}) {
           redirect: allow_redirects ? 'follow' : 'manual',
         });
 
+      responseStatus = response.status;
       let parsedData;
       if (options.base64Data) {
         const bytes = new Uint8Array(await response.arrayBuffer());
@@ -767,7 +771,7 @@ async function httpPostBody(url, body, options = {}) {
         const data = await response.text();
 
         if (!response.ok && !validStatusCodes.includes(response.status)) {
-          log("error", `[${currentSource}] [请求模拟] response data: `, data);
+          if (!options.sensitive) log("error", `[${currentSource}] [请求模拟] response data: `, data);
           throw new Error(`HTTP error! status: ${response.status}`);
         }
 
@@ -799,6 +803,11 @@ async function httpPostBody(url, body, options = {}) {
 
     } catch (error) {
       clearTimeout(timeoutId);
+      if (options.sensitive) {
+        const message = error.name === 'AbortError' ? '请求超时或已取消' : '请求失败，请检查服务地址和网络';
+        lastError = new Error(responseStatus >= 300 ? `HTTP ${responseStatus}` : message);
+        continue;
+      }
       lastError = error;
       const currentSource = sourceLogContext.getStore() || "system";
 
